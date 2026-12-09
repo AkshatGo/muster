@@ -153,6 +153,10 @@ class RecordSourceRow(Base, TimestampMixin):
     system: Mapped[str] = mapped_column(String(100))
     task_type: Mapped[str] = mapped_column(String(100), index=True)
     config: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    # Records seeded for a demo or a pilot, so a freshly deployed stack has something to
+    # build a plan from. This is NOT a connector: a real deployment reads its records
+    # from the system of record through a RecordFetcher, and leaves this empty.
+    sample_records: Mapped[dict[str, Any]] = mapped_column(default=dict)
     shadow_mode: Mapped[bool] = mapped_column(Boolean, default=False)
     flagged_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
     flag_reason: Mapped[str | None] = mapped_column(Text, default=None)

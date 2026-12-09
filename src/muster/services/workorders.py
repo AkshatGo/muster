@@ -63,6 +63,29 @@ class StaticRecordFetcher(RecordFetcher):
         return [dict(item) for item in self._records.get(source.id, [])][:limit]
 
 
+class SeededRecordFetcher(RecordFetcher):
+    """Reads records seeded onto the record source itself.
+
+    This is what makes a freshly deployed stack demonstrable: ``muster seed`` stores a
+    handful of returns, and a work order can be built from them through the API. It is
+    explicitly not a connector -- a real deployment supplies a fetcher that reads its own
+    system of record, and leaves the seeded records empty.
+    """
+
+    def __init__(self, database: Database) -> None:
+        self.database = database
+
+    async def fetch(
+        self, *, source: RecordSource, workspace_id: str, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        async with self.database.read_session(workspace_id) as session:
+            try:
+                row = await RecordSourceRepo(session, workspace_id).get(source.id)
+            except NotFound:
+                return []
+            return [dict(item) for item in (row.sample_records or {}).get("records", [])][:limit]
+
+
 class WorkOrderService:
     def __init__(
         self,
@@ -76,7 +99,12 @@ class WorkOrderService:
         self.clock = clock
 
     async def register_source(
-        self, *, workspace_id: str, source: RecordSource, shadow_mode: bool = False
+        self,
+        *,
+        workspace_id: str,
+        source: RecordSource,
+        shadow_mode: bool = False,
+        sample_records: Sequence[Mapping[str, Any]] | None = None,
     ) -> None:
         """Store a record source. Policy changes roll out in shadow mode first."""
         async with self.database.session(workspace_id) as session:
@@ -86,6 +114,7 @@ class WorkOrderService:
                 task_type=source.task_type,
                 config=source.model_dump(mode="json"),
                 shadow_mode=shadow_mode,
+                sample_records=sample_records,
             )
 
     async def source(self, *, workspace_id: str, source_id: str) -> RecordSource:

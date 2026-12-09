@@ -59,7 +59,7 @@ logs: ## follow the api and worker logs
 	$(COMPOSE) logs -f api worker
 
 seed: ## create a demo workspace and print an API key
-	$(COMPOSE) run --rm api muster seed
+	$(COMPOSE) run --rm api seed
 
 migrate: ## apply the migrations to POSTGRES_URL
 	MUSTER_DATABASE_URL=$(POSTGRES_URL) $(PY) -m muster.cli migrate

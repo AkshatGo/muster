@@ -34,6 +34,26 @@ from muster.core.money import quantise
 FREE_TEXT_MARKER = "free_text"
 
 
+def _as_datetime(value: Any) -> datetime | None:
+    """A record's timestamp, whether it arrived as a datetime or as ISO 8601 text.
+
+    Records reach Muster as JSON far more often than as Python objects -- from a webhook,
+    a queue, a seeded demo row -- and JSON has no datetime. Requiring every connector to
+    revive its own timestamps would mean each one gets the timezone handling slightly
+    wrong, so the rule accepts either and still refuses anything it cannot place on a
+    timeline. A naive value is reported separately, because "I do not know the timezone"
+    is a different problem from "this is not a timestamp".
+    """
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return None
+
+
 class EligibilityRule(Frozen):
     """When a record may produce lines at all.
 
@@ -60,8 +80,9 @@ class EligibilityRule(Frozen):
             if setter not in self.set_by:
                 return f"{self.provenance_field}={setter!r} is not a trusted process"
         if self.max_age is not None:
-            stamp = record.get(self.age_field)
-            if not isinstance(stamp, datetime):
+            raw = record.get(self.age_field)
+            stamp = _as_datetime(raw)
+            if stamp is None:
                 return f"{self.age_field} is missing or not a timestamp"
             if stamp.tzinfo is None:
                 return f"{self.age_field} must be timezone-aware"

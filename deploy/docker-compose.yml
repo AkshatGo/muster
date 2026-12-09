@@ -2,7 +2,7 @@
 # MinIO for payload storage, the API and the worker.
 #
 #   docker compose -f deploy/docker-compose.yml up --build
-#   docker compose -f deploy/docker-compose.yml run --rm api muster seed
+#   docker compose -f deploy/docker-compose.yml run --rm api seed
 #   open http://localhost:8080/console
 #
 # Host ports are configurable, because 8080 and 5432 are busy on plenty of machines:

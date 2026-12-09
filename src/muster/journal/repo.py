@@ -1332,6 +1332,7 @@ class RecordSourceRepo:
         task_type: str,
         config: Mapping[str, Any],
         shadow_mode: bool = False,
+        sample_records: Sequence[Mapping[str, Any]] | None = None,
     ) -> RecordSourceRow:
         row = (
             await self.session.execute(
@@ -1349,6 +1350,7 @@ class RecordSourceRepo:
                 task_type=task_type,
                 config=dict(config),
                 shadow_mode=shadow_mode,
+                sample_records={"records": [dict(item) for item in sample_records or []]},
             )
             self.session.add(row)
         else:
@@ -1356,6 +1358,8 @@ class RecordSourceRepo:
             row.task_type = task_type
             row.config = dict(config)
             row.shadow_mode = shadow_mode
+            if sample_records is not None:
+                row.sample_records = {"records": [dict(item) for item in sample_records]}
         await self.session.flush()
         return row
 

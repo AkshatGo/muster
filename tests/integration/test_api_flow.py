@@ -649,3 +649,36 @@ async def test_building_the_same_plan_twice_at_once_is_a_clear_conflict(api: Asy
     assert body["code"] == "conflict"
     assert "reuse that draft" in body["message"]
     assert body["details"]["work_order_id"] == first.json()["work_order"]["id"]
+
+
+async def test_a_seeded_source_can_be_driven_through_the_api(
+    runtime: Any, api: AsyncClient
+) -> None:
+    """A freshly deployed stack must be demonstrable through the API alone.
+
+    Seeded records live on the source row, so an API process that never ran the seed
+    command in its own memory can still build a plan from them -- which is what makes
+    the compose quickstart true rather than aspirational.
+    """
+    from muster.demo import demo_records, returns_source
+    from muster.services.workorders import SeededRecordFetcher, WorkOrderService
+
+    source = returns_source().model_copy(update={"id": "seeded_queue"})
+    await runtime.work_orders.register_source(
+        workspace_id=WORKSPACE,
+        source=source,
+        sample_records=demo_records(runtime.clock.now()),
+    )
+
+    # A service with no in-memory records at all, as a fresh container would have.
+    fresh = WorkOrderService(
+        database=runtime.database,
+        fetcher=SeededRecordFetcher(runtime.database),
+        clock=runtime.clock,
+    )
+    result = await fresh.build(
+        workspace_id=WORKSPACE, source_id="seeded_queue", created_by="signer@example.com"
+    )
+    assert len(result.work_order.lines) == 6
+    # The trusted-record rule still applies to seeded records.
+    assert [item.record_id for item in result.rejected] == ["1011"]

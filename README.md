@@ -64,7 +64,7 @@ worthless. Static rules ask nothing and miss almost everything. Reproduce it wit
 
 ```bash
 docker compose -f deploy/docker-compose.yml up --build
-docker compose -f deploy/docker-compose.yml run --rm api muster seed
+docker compose -f deploy/docker-compose.yml run --rm api seed
 open http://localhost:8080/console        # sign in as ops@example.com, workspace "demo"
 ```
 

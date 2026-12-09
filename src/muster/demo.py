@@ -146,8 +146,12 @@ async def seed(
         )
 
     source = returns_source()
-    await runtime.work_orders.register_source(workspace_id=workspace_id, source=source)
     records = demo_records(moment)
+    # Seeded onto the source row, so a deployed stack can be driven through the API
+    # rather than only from this process.
+    await runtime.work_orders.register_source(
+        workspace_id=workspace_id, source=source, sample_records=records
+    )
     if isinstance(runtime.fetcher, StaticRecordFetcher):
         runtime.fetcher.put(SOURCE_ID, records)
     return {"workspace_id": workspace_id, "records": len(records), "source_id": source.id}

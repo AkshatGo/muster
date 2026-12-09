@@ -215,3 +215,31 @@ def test_nested_record_fields_resolve() -> None:
 def test_a_source_with_no_templates_is_refused() -> None:
     with pytest.raises(ValueError, match="at least one line template"):
         RecordSource(id="x", system="y", task_type="z", templates=[])
+
+
+def test_a_timestamp_may_arrive_as_iso_text() -> None:
+    """Records reach Muster as JSON more often than as Python objects."""
+    fresh = build(record(updated_at=(NOW - timedelta(hours=1)).isoformat()))
+    assert len(fresh.work_order.lines) == 1
+
+    stale = build(record(updated_at=(NOW - timedelta(days=9)).isoformat()))
+    assert stale.work_order.lines == []
+    assert "older than" in stale.rejected[0].reason
+
+
+def test_a_zulu_timestamp_is_accepted() -> None:
+    value = (NOW - timedelta(hours=2)).isoformat().replace("+00:00", "Z")
+    assert len(build(record(updated_at=value)).work_order.lines) == 1
+
+
+def test_text_that_is_not_a_timestamp_is_refused() -> None:
+    result = build(record(updated_at="last tuesday"))
+    assert result.work_order.lines == []
+    assert "not a timestamp" in result.rejected[0].reason
+
+
+def test_a_naive_iso_timestamp_is_refused_as_such() -> None:
+    """ "I do not know the timezone" is a different problem from "not a timestamp"."""
+    result = build(record(updated_at="2026-12-02T08:00:00"))
+    assert result.work_order.lines == []
+    assert "timezone-aware" in result.rejected[0].reason

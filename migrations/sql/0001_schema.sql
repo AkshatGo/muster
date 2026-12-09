@@ -312,6 +312,7 @@ CREATE TABLE IF NOT EXISTS record_sources (
 	system VARCHAR(100) NOT NULL, 
 	task_type VARCHAR(100) NOT NULL, 
 	config JSONB NOT NULL, 
+	sample_records JSONB NOT NULL, 
 	shadow_mode BOOLEAN NOT NULL, 
 	flagged_at TIMESTAMP WITH TIME ZONE, 
 	flag_reason TEXT, 

@@ -30,7 +30,7 @@ from muster.services.audit import AuditService
 from muster.services.drills import DrillService
 from muster.services.review import ReviewService
 from muster.services.scoreboard import ScoreboardService
-from muster.services.workorders import RecordFetcher, StaticRecordFetcher, WorkOrderService
+from muster.services.workorders import RecordFetcher, SeededRecordFetcher, WorkOrderService
 
 
 @dataclass
@@ -122,7 +122,7 @@ def build_runtime(
         clock=clock,
     )
     recovery = Recovery(database=database, registry=registry, clock=clock)
-    fetcher = fetcher or StaticRecordFetcher()
+    fetcher = fetcher or SeededRecordFetcher(database)
 
     return Runtime(
         settings=settings,
