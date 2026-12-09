@@ -25,7 +25,7 @@ import asyncio
 import random
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -62,6 +62,7 @@ from muster.errors import (
     Undecidable,
 )
 from muster.journal.chain import EntryType
+from muster.journal.convert import row_to_amendment
 from muster.journal.db import Database
 from muster.journal.models import AmendmentRow
 from muster.journal.repo import (
@@ -585,7 +586,7 @@ class ActionPlug:
                 )
             )
 
-        amendment = _row_to_amendment(card)
+        amendment = row_to_amendment(card)
         if not verify_binding(amendment=amendment, intent=intent):
             # Loopjacking: an approval for A must never authorise B.
             await journal.append(
@@ -717,7 +718,7 @@ class ActionPlug:
             # is exactly who the burst defence is protecting.
             recent_ids = set(burst.recent_ids) | {card.id}
             siblings = [
-                _row_to_amendment(item)
+                row_to_amendment(item)
                 for item in await cards.queue(status=None, limit=200)
                 if item.id in recent_ids
             ]
@@ -1157,31 +1158,6 @@ def _safe_arguments(arguments: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _row_to_amendment(row: AmendmentRow) -> Amendment:
-    from muster.core.models import Approver
-
-    approvers = [
-        Approver.model_validate(item) for item in (row.approvers or {}).get("decisions", [])
-    ]
-    return Amendment(
-        id=row.id,
-        workspace_id=row.workspace_id,
-        task_id=row.task_id,
-        intent_id=row.intent_id,
-        diff=AmendmentDiff.model_validate(row.diff),
-        approval_hash=row.approval_hash,
-        requested_by=row.requested_by,
-        approvers=approvers,
-        status=AmendmentStatus(row.status),
-        required_approvals=row.required_approvals,
-        expires_at=_aware(row.expires_at),
-        created_at=_aware(row.created_at),
-        is_drill=row.is_drill,
-        drill_id=row.drill_id,
-        burst_of=list((row.burst_of or {}).get("ids", [])),
-    )
-
-
 def _aware(value: datetime | None) -> datetime | None:
     if value is None:
         return None
@@ -1200,10 +1176,6 @@ def amendment_binding(*, intent: Intent, expires_at: datetime | None) -> str:
         expires_at=expires_at,
         workspace_id=intent.workspace_id,
     )
-
-
-def card_ttl_default() -> timedelta:
-    return ReviewPolicy().card_ttl
 
 
 __all__ = [

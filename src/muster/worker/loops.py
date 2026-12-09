@@ -16,7 +16,7 @@ from muster.core.canonical import canonical_json
 from muster.journal.chain import EntryType
 from muster.journal.repo import JournalRepo, TaskRepo, WebhookRepo, WorkspaceRepo
 from muster.logging import configure, get_logger
-from muster.plugs.recovery import _open_intents
+from muster.plugs.recovery import open_intents
 from muster.telemetry import CARDS_OPEN, WEBHOOK_DELIVERIES
 from muster.webhooks.emitter import (
     EVENT_HEADER,
@@ -143,7 +143,7 @@ class Worker:
             for task_id, rows in by_task.items():
                 open_entries = [
                     entry
-                    for entry in _open_intents(sorted(rows, key=lambda row: row.seq))
+                    for entry in open_intents(sorted(rows, key=lambda row: row.seq))
                     if entry.created_at and _aware(entry.created_at) <= cutoff
                 ]
                 if not open_entries:

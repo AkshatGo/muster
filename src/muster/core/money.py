@@ -70,7 +70,3 @@ def micro(value: Any) -> Decimal:
     disappear, and the spend-without-progress breaker would never see any spend at all.
     """
     return to_decimal(value).quantize(MICRO, rounding=ROUND_HALF_UP)
-
-
-def is_non_negative(value: Decimal) -> bool:
-    return value >= 0

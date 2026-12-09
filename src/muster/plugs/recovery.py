@@ -120,7 +120,7 @@ class Recovery:
             entries = await journal.entries(task_id)
             report.chain_verified = await journal.verify_task(task_id)
 
-        open_entries = _open_intents(entries)
+        open_entries = open_intents(entries)
         report.open_intents = len(open_entries)
 
         for entry in open_entries:
@@ -292,7 +292,7 @@ class Recovery:
             )
 
 
-def _open_intents(entries: list[JournalEntry]) -> list[JournalEntry]:
+def open_intents(entries: list[JournalEntry]) -> list[JournalEntry]:
     """INTENTs with no terminal entry for the same idempotency key."""
     terminal_by_key: dict[str, set[str]] = {}
     intents: dict[str, JournalEntry] = {}

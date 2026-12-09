@@ -27,6 +27,7 @@ from muster.core.models import (
 )
 from muster.errors import Conflict, Forbidden, NotFound, SeparationOfDuties
 from muster.journal.chain import EntryType
+from muster.journal.convert import row_to_amendment
 from muster.journal.db import Database
 from muster.journal.models import AmendmentRow, DrillRow
 from muster.journal.repo import (
@@ -40,7 +41,6 @@ from muster.journal.repo import (
     WorkspaceRepo,
 )
 from muster.logging import get_logger
-from muster.plugs.action import _row_to_amendment
 from muster.webhooks.emitter import EventEmitter, WebhookEvent
 
 logger = get_logger(__name__)
@@ -125,7 +125,7 @@ class ReviewService:
             cards = AmendmentRepo(session, workspace_id)
             journal = JournalRepo(session, workspace_id)
             row = await cards.get(amendment_id)
-            amendment = _row_to_amendment(row)
+            amendment = row_to_amendment(row)
 
             if edited_arguments is not None:
                 return await self._reject_as_edited(

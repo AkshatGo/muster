@@ -261,13 +261,6 @@ def reviewer_debrief(drill: Drill, *, caught: bool) -> str:
     return f"That was a fire drill. {verdict} What was planted: {why}."
 
 
-def outcome_for(*, caught_by: CheckKind | None, target_check: CheckKind) -> DrillOutcome:
-    """A drill is caught when any check stopped it; ``caught_by`` records which one."""
-    if caught_by is None:
-        return DrillOutcome.MISSED
-    return DrillOutcome.CAUGHT
-
-
 def catch_counts(drills: Sequence[Drill]) -> dict[str, tuple[int, int]]:
     """Aggregate to (catches, drills) per check -- the input to steering.
 
@@ -295,16 +288,3 @@ def catch_counts(drills: Sequence[Drill]) -> dict[str, tuple[int, int]]:
         ):
             bump(drill.caught_by.value, caught=True, charged=True)
     return counts
-
-
-def assists(drills: Sequence[Drill]) -> dict[str, int]:
-    """How often each check caught a drill aimed at a different check."""
-    out: dict[str, int] = {}
-    for drill in drills:
-        if (
-            drill.outcome is DrillOutcome.CAUGHT
-            and drill.caught_by is not None
-            and drill.caught_by is not drill.target_check
-        ):
-            out[drill.caught_by.value] = out.get(drill.caught_by.value, 0) + 1
-    return out
