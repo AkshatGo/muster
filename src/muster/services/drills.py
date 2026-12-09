@@ -35,6 +35,7 @@ from muster.journal.models import AmendmentRow, DrillRow
 from muster.journal.repo import AmendmentRepo, DrillRepo, JournalRepo, ScoreRepo, TaskRepo
 from muster.logging import get_logger
 from muster.plugs.tools import ToolRegistry
+from muster.telemetry import DRILL_OUTCOMES, DRILLS_PLANTED
 from muster.webhooks.emitter import EventEmitter, WebhookEvent
 
 logger = get_logger(__name__)
@@ -185,6 +186,7 @@ class DrillService:
                 drill_id=plan.drill.id,
                 is_drill=True,
             )
+        DRILLS_PLANTED.labels(kind.value).inc()
         logger.info("drill planted", drill_id=plan.drill.id, kind=kind.value)
         return {
             "drill_id": plan.drill.id,
@@ -359,9 +361,11 @@ class DrillService:
                     "caught_by": caught_by.value if caught_by else None,
                 },
             )
+        outcome = (DrillOutcome.CAUGHT if caught_by else DrillOutcome.MISSED).value
+        DRILL_OUTCOMES.labels(row.kind, outcome, caught_by.value if caught_by else "none").inc()
         return {
             "drill_id": drill_id,
-            "outcome": (DrillOutcome.CAUGHT if caught_by else DrillOutcome.MISSED).value,
+            "outcome": outcome,
             "caught_by": caught_by.value if caught_by else None,
         }
 

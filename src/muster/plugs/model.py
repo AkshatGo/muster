@@ -32,6 +32,7 @@ from muster.journal.chain import EntryType
 from muster.journal.db import Database
 from muster.journal.repo import JournalRepo, ReplayCacheRepo, TaskRepo
 from muster.logging import get_logger
+from muster.telemetry import BREAKER_TRIPS
 from muster.webhooks.emitter import EventEmitter, WebhookEvent
 
 logger = get_logger(__name__)
@@ -490,6 +491,7 @@ class ModelPlug:
                         "money_stopped": str(verdict.money_stopped),
                     },
                 )
+                BREAKER_TRIPS.inc()
                 logger.warning("task tripped", task_id=task_id, reason=verdict.reason)
 
         return PlugResult(
@@ -568,6 +570,108 @@ def to_openai_response(reply: ModelReply, *, request_id: str) -> dict[str, Any]:
     }
 
 
+def openai_stream_chunks(reply: ModelReply, *, request_id: str) -> list[dict[str, Any]]:
+    """Server-sent chunks for an OpenAI client that asked to stream.
+
+    The reply is computed in full before the first chunk leaves, because the plug has to
+    cost the call and apply the spend-without-progress breaker before anything reaches
+    the agent. So this is buffer-then-stream, not true token streaming: a streaming
+    client works unchanged, and nothing is returned that the gate has not accounted for.
+    Time to first token is the honest cost of sitting on the decision path.
+    """
+    created = int(time.time())
+    base = {
+        "id": request_id,
+        "object": "chat.completion.chunk",
+        "created": created,
+        "model": reply.model,
+    }
+    chunks: list[dict[str, Any]] = [
+        {**base, "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}]}
+    ]
+    for piece in _split_for_stream(reply.text):
+        chunks.append(
+            {**base, "choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}]}
+        )
+    if reply.tool_calls:
+        chunks.append(
+            {
+                **base,
+                "choices": [
+                    {"index": 0, "delta": {"tool_calls": reply.tool_calls}, "finish_reason": None}
+                ],
+            }
+        )
+    chunks.append(
+        {**base, "choices": [{"index": 0, "delta": {}, "finish_reason": reply.stop_reason}]}
+    )
+    return chunks
+
+
+def anthropic_stream_events(
+    reply: ModelReply, *, request_id: str
+) -> list[tuple[str, dict[str, Any]]]:
+    """The Anthropic Messages event sequence, from an already-complete reply."""
+    events: list[tuple[str, dict[str, Any]]] = [
+        (
+            "message_start",
+            {
+                "type": "message_start",
+                "message": {
+                    "id": request_id,
+                    "type": "message",
+                    "role": "assistant",
+                    "model": reply.model,
+                    "content": [],
+                    "stop_reason": None,
+                    "usage": {
+                        "input_tokens": reply.usage.input_tokens,
+                        "output_tokens": 0,
+                    },
+                },
+            },
+        ),
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ),
+    ]
+    for piece in _split_for_stream(reply.text):
+        events.append(
+            (
+                "content_block_delta",
+                {
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": piece},
+                },
+            )
+        )
+    events.append(("content_block_stop", {"type": "content_block_stop", "index": 0}))
+    events.append(
+        (
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": reply.stop_reason},
+                "usage": {"output_tokens": reply.usage.output_tokens},
+            },
+        )
+    )
+    events.append(("message_stop", {"type": "message_stop"}))
+    return events
+
+
+def _split_for_stream(text: str, size: int = 24) -> list[str]:
+    if not text:
+        return []
+    return [text[index : index + size] for index in range(0, len(text), size)]
+
+
 def to_anthropic_response(reply: ModelReply, *, request_id: str) -> dict[str, Any]:
     content: list[dict[str, Any]] = [{"type": "text", "text": reply.text}]
     content.extend(reply.tool_calls)
@@ -638,8 +742,10 @@ __all__ = [
     "ModelReply",
     "PassthroughProvider",
     "PlugResult",
+    "anthropic_stream_events",
     "from_anthropic_request",
     "from_openai_request",
+    "openai_stream_chunks",
     "to_anthropic_response",
     "to_openai_response",
 ]

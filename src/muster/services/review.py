@@ -41,6 +41,7 @@ from muster.journal.repo import (
     WorkspaceRepo,
 )
 from muster.logging import get_logger
+from muster.telemetry import DRILL_OUTCOMES
 from muster.webhooks.emitter import EventEmitter, WebhookEvent
 
 logger = get_logger(__name__)
@@ -295,6 +296,11 @@ class ReviewService:
                 intent_id=row.intent_id,
                 is_drill=True,
             )
+            DRILL_OUTCOMES.labels(
+                drill_row.kind,
+                (DrillOutcome.CAUGHT if caught else DrillOutcome.MISSED).value,
+                CheckKind.PEOPLE.value if caught else "none",
+            ).inc()
             await scores.bump(subject=CheckKind.PEOPLE.value, scope="check", caught=caught, now=now)
             team = await self._team_of(session, workspace_id, actor)
             await scores.bump(subject=f"team:{team}", scope="team", caught=caught, now=now)

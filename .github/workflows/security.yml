@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2  # no floating major tag is published
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
@@ -46,6 +46,9 @@ jobs:
 
   image:
     name: image scan
+    # Rebuilt from scratch, not pulled: the point of the weekly run is to catch a
+    # base-image CVE that appeared after the last release, and a cached layer would
+    # hide exactly that.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -62,4 +65,7 @@ jobs:
           image-ref: muster:scan
           severity: HIGH,CRITICAL
           exit-code: "1"
+          # Unfixed findings are not actionable here; everything else is, because the
+          # runtime stage applies the distribution's security updates at build time.
           ignore-unfixed: true
+          scanners: vuln

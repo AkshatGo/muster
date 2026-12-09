@@ -84,6 +84,7 @@ from muster.plugs.tools import (
     ToolTimeout,
     ToolTransientError,
 )
+from muster.telemetry import CARD_VISIBLE_SECONDS, DOUBLE_PAYMENTS
 from muster.webhooks.emitter import EventEmitter, WebhookEvent
 
 logger = get_logger(__name__)
@@ -763,6 +764,12 @@ class ActionPlug:
                 "amendment burst collapsed", source_key=key, cards=len(collapsed.burst_of)
             )
 
+        if intent.created_at is not None:
+            # The objective is under two seconds from the amendment to a reviewer being
+            # able to see it, so it is measured from when the agent's call arrived
+            # rather than from somewhere convenient inside this method.
+            CARD_VISIBLE_SECONDS.observe(max((now - intent.created_at).total_seconds(), 0.0))
+
         return ExecutionResult(
             verdict="pending_amendment",
             intent_id=intent.intent_id,
@@ -988,6 +995,41 @@ class ActionPlug:
         async with self.database.session(intent.workspace_id) as session:
             journal = JournalRepo(session, intent.workspace_id)
             receipts = ReceiptRepo(session, intent.workspace_id)
+
+            # The invariant the whole protocol exists to protect: one effect per key. If
+            # a receipt already names a *different* downstream effect for this key, the
+            # money moved twice. It should be unreachable -- so if it happens, count it
+            # and record it rather than overwriting the evidence.
+            existing = await receipts.get(key)
+            if (
+                existing is not None
+                and existing.external_ref
+                and result.external_ref
+                and existing.external_ref != result.external_ref
+            ):
+                DOUBLE_PAYMENTS.inc()
+                logger.error(
+                    "double payment detected",
+                    idempotency_key=key,
+                    first=existing.external_ref,
+                    second=result.external_ref,
+                )
+                await journal.append(
+                    task_id=intent.task_id,
+                    entry_type=EntryType.RECONCILIATION_MISMATCH,
+                    payload={
+                        "intent_id": intent.intent_id,
+                        "detail": "two distinct downstream effects for one idempotency key",
+                        "first_external_ref": existing.external_ref,
+                        "second_external_ref": result.external_ref,
+                    },
+                    idempotency_key=key,
+                    intent_id=intent.intent_id,
+                    tool=intent.tool,
+                    target=intent.target,
+                    actor_id=actor_id,
+                )
+
             await receipts.upsert(
                 idempotency_key=key,
                 tool=intent.tool,

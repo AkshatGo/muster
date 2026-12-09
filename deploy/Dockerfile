@@ -41,8 +41,14 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     MUSTER_LOG_JSON=true
 
+# The distribution's security updates, applied at build time. The python:slim base
+# image lags them, and leaving it alone shipped nine HIGH findings in libc, OpenSSL and
+# zstd -- none of them ours, all of them in the image a customer runs. Rebuilding
+# regularly is the point: a dependency becomes vulnerable long after it is merged.
 RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends curl \
+ && apt-get clean \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 10001 muster \
  && useradd --system --uid 10001 --gid muster --home /app muster

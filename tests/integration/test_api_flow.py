@@ -7,6 +7,7 @@ exercised here.
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from typing import Any
 
@@ -682,3 +683,73 @@ async def test_a_seeded_source_can_be_driven_through_the_api(
     assert len(result.work_order.lines) == 6
     # The trusted-record rule still applies to seeded records.
     assert [item.record_id for item in result.rejected] == ["1011"]
+
+
+async def test_a_streaming_client_gets_server_sent_events(api: AsyncClient) -> None:
+    """An agent that asks to stream must not get a non-streaming body.
+
+    The reply is buffered before the first chunk leaves, because the plug has to cost
+    the call and apply the breaker before anything reaches the agent. That is the honest
+    cost of sitting on the decision path -- but the client works unchanged.
+    """
+    flow = await _build_and_sign(api)
+    response = await api.post(
+        "/v1/chat/completions",
+        json={
+            "model": "claude-opus-5",
+            "stream": True,
+            "messages": [{"role": "user", "content": "work the returns batch"}],
+        },
+        headers={"x-muster-task": flow["task"]["task_id"]},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert Decimal(response.headers["x-muster-cost-usd"]) > 0
+
+    lines = [line for line in response.text.splitlines() if line.startswith("data: ")]
+    assert lines[-1] == "data: [DONE]"
+    payloads = [json.loads(line[6:]) for line in lines[:-1]]
+    assert payloads[0]["choices"][0]["delta"]["role"] == "assistant"
+    assert payloads[-1]["choices"][0]["finish_reason"] == "end_turn"
+    streamed = "".join(item["choices"][0]["delta"].get("content", "") for item in payloads)
+    assert streamed.startswith("ack:")
+
+
+async def test_the_anthropic_surface_streams_named_events(api: AsyncClient) -> None:
+    flow = await _build_and_sign(api)
+    response = await api.post(
+        "/v1/messages",
+        json={
+            "model": "claude-opus-5",
+            "max_tokens": 64,
+            "stream": True,
+            "messages": [{"role": "user", "content": "start"}],
+        },
+        headers={"x-muster-task": flow["task"]["task_id"]},
+    )
+    assert response.status_code == 200
+    names = [
+        line[len("event: ") :] for line in response.text.splitlines() if line.startswith("event: ")
+    ]
+    assert names[0] == "message_start"
+    assert names[-1] == "message_stop"
+    assert "content_block_delta" in names
+
+
+async def test_a_streamed_call_is_still_costed_and_journalled(api: AsyncClient) -> None:
+    """Streaming must not become a way around the accounting."""
+    flow = await _build_and_sign(api)
+    task_id = flow["task"]["task_id"]
+    for _ in range(5):
+        await api.post(
+            "/v1/chat/completions",
+            json={
+                "model": "claude-opus-5",
+                "stream": True,
+                "messages": [{"role": "user", "content": f"thinking {_}"}],
+            },
+            headers={"x-muster-task": task_id},
+        )
+    state = (await api.get(f"/v1/tasks/{task_id}")).json()
+    assert Decimal(state["spend_usd"]) > 0
+    assert state["status"] == "TRIPPED", "the breaker must still see streamed spend"
