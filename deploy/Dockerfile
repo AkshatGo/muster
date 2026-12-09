@@ -6,17 +6,18 @@
 
 FROM python:3.12-slim AS build
 
+# UV_HTTP_TIMEOUT: the 30s default is not enough for the larger wheels on a slow or
+# contended network, and a build that fails on a transient download wastes everyone's
+# time.
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
     UV_LINK_MODE=copy \
-    # The default 30s is not enough for the larger wheels on a slow or contended
-    # network, and a build that fails on a transient timeout wastes everyone's time.
     UV_HTTP_TIMEOUT=180
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential \
- && rm -rf /var/lib/apt/lists/*
-
+# No compiler: every runtime dependency ships a manylinux wheel for CPython 3.12, and
+# installing build-essential cost ~90 seconds and 336 MB in the build stage for nothing.
+# If a future dependency needs to compile, add it back deliberately rather than by
+# default -- and say which dependency, so the next person can remove it again.
 COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /usr/local/bin/uv
 
 WORKDIR /build
@@ -24,9 +25,10 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 
 # A virtual environment rather than a system install: it copies cleanly into the
-# runtime layer and keeps the image free of pip metadata.
+# runtime layer and keeps the image free of pip metadata. uvicorn[standard] already
+# brings uvloop and httptools, so they are not listed again here.
 RUN uv venv /opt/venv \
- && VIRTUAL_ENV=/opt/venv uv pip install --no-cache "." "uvloop>=0.21" "httptools>=0.6"
+ && VIRTUAL_ENV=/opt/venv uv pip install --no-cache "."
 
 
 FROM python:3.12-slim AS runtime

@@ -152,6 +152,9 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
         workorders,
         workspaces,
     )
+    from muster.api.routes import (
+        metrics as metrics_routes,
+    )
 
     app.include_router(model.router)
     app.include_router(actions.router)
@@ -159,6 +162,7 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
     app.include_router(workorders.router)
     app.include_router(amendments.router)
     app.include_router(drills.router)
+    app.include_router(metrics_routes.router)
     app.include_router(tasks.router)
     app.include_router(audit.router)
     app.include_router(steering.router)

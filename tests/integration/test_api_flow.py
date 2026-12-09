@@ -551,3 +551,32 @@ async def test_cost_per_correct_result_can_be_compared_with_a_person(api: AsyncC
 
     without = (await api.get("/v1/metrics/headline")).json()
     assert without["value"]["versus_human"] is None
+
+
+async def test_a_card_records_its_place_in_the_journal(api: AsyncClient) -> None:
+    """An auditor reading a card can find the entry that produced it."""
+    flow = await _build_and_sign(api)
+    card = (
+        await api.post(
+            "/v1/actions:execute",
+            json={
+                "task_id": flow["task"]["task_id"],
+                "tool": "issue_refund",
+                "target": "order:1011",
+                "arguments": {"amount": "45.00", "payee": "pm_1011"},
+                "record_facts": {"order_total": "45.00", "payment_method_id": "pm_1011"},
+            },
+        )
+    ).json()
+
+    detail = (await api.get(f"/v1/amendments/{card['amendment_id']}")).json()
+    assert detail["intent_seq"] is not None
+
+    export = (await api.get("/v1/audit/export")).json()
+    entry = next(
+        item
+        for item in export["entries"]
+        if item["task_id"] == flow["task"]["task_id"] and item["seq"] == detail["intent_seq"]
+    )
+    assert entry["type"] == "AMENDMENT_REQUESTED"
+    assert entry["payload"]["amendment_id"] == card["amendment_id"]

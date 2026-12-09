@@ -56,7 +56,6 @@ from muster.errors import (
     BindingMismatch,
     Blocked,
     BreakerTripped,
-    MusterError,
     NotFound,
     ReconciliationMismatch,
     Undecidable,
@@ -679,8 +678,7 @@ class ActionPlug:
             drill_id=card.drill_id,
             source_key=key,
         )
-        await cards.save(row)
-        await journal.append(
+        entry = await journal.append(
             task_id=intent.task_id,
             entry_type=EntryType.AMENDMENT_REQUESTED,
             payload={
@@ -699,6 +697,10 @@ class ActionPlug:
             is_drill=intent.is_drill,
             drill_id=intent.drill_id,
         )
+        # Record where this card sits in the task's chain, so an auditor reading the
+        # card can jump straight to the journal position that produced it.
+        row.intent_seq = entry.seq
+        await cards.save(row)
         await events.emit(
             WebhookEvent.CARD_CREATED,
             {
@@ -1178,10 +1180,4 @@ def amendment_binding(*, intent: Intent, expires_at: datetime | None) -> str:
     )
 
 
-__all__ = [
-    "ActionPlug",
-    "CrashHook",
-    "ExecutionResult",
-    "MusterError",
-    "amendment_binding",
-]
+__all__ = ["ActionPlug", "CrashHook", "ExecutionResult", "amendment_binding"]

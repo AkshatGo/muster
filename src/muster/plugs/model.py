@@ -27,7 +27,7 @@ from muster.clock import SYSTEM_CLOCK, Clock
 from muster.config import Settings, get_settings
 from muster.core.cost import BreakerPolicy, BreakerState, CostPolicy, ModelPrice, check_breaker
 from muster.core.money import micro
-from muster.errors import BreakerTripped, ConfigError, Undecidable
+from muster.errors import BreakerTripped, ConfigError
 from muster.journal.chain import EntryType
 from muster.journal.db import Database
 from muster.journal.repo import JournalRepo, ReplayCacheRepo, TaskRepo
@@ -638,7 +638,6 @@ __all__ = [
     "ModelReply",
     "PassthroughProvider",
     "PlugResult",
-    "Undecidable",
     "from_anthropic_request",
     "from_openai_request",
     "to_anthropic_response",

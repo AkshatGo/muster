@@ -399,6 +399,7 @@ def _card_json(row: AmendmentRow, *, now: Any) -> dict[str, Any]:
         "id": row.id,
         "task_id": row.task_id,
         "intent_id": row.intent_id,
+        "intent_seq": row.intent_seq,
         "status": row.status,
         "summary": diff.get("summary"),
         "tool": diff.get("tool"),
