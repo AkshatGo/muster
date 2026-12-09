@@ -8,30 +8,39 @@ on:
     # Weekly, because a dependency becomes vulnerable long after it is merged.
     - cron: "0 6 * * 1"
 
+env:
+  PYTHON_VERSION: "3.12"
+  UV_VERSION: "0.13.13"
+
 jobs:
   dependencies:
     name: dependency audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
         with:
-          version: "0.5.11"
-      - run: uv python install 3.12
-      - run: uv sync --extra dev
-      - name: known vulnerabilities in the dependency tree
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv python install ${{ env.PYTHON_VERSION }}
+      - name: known vulnerabilities in the locked dependency tree
+        # Audits the lockfile rather than whatever resolved today, so a finding is
+        # reproducible and the fix is a committed change to uv.lock.
         run: |
-          uv pip install pip-audit
-          uv run pip-audit --strict --ignore-vuln GHSA-placeholder || exit 1
+          uv export --locked --format requirements-txt --no-hashes \
+            --no-emit-project -o requirements-audit.txt
+          uvx --from pip-audit pip-audit --strict --no-deps --disable-pip \
+            --requirement requirements-audit.txt
 
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -39,16 +48,16 @@ jobs:
     name: image scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/Dockerfile
           push: false
           load: true
           tags: muster:scan
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: muster:scan
           severity: HIGH,CRITICAL

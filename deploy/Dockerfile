@@ -18,17 +18,20 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 # installing build-essential cost ~90 seconds and 336 MB in the build stage for nothing.
 # If a future dependency needs to compile, add it back deliberately rather than by
 # default -- and say which dependency, so the next person can remove it again.
-COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
 
 WORKDIR /build
-COPY pyproject.toml README.md ./
+COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 
-# A virtual environment rather than a system install: it copies cleanly into the
-# runtime layer and keeps the image free of pip metadata. uvicorn[standard] already
-# brings uvloop and httptools, so they are not listed again here.
-RUN uv venv /opt/venv \
- && VIRTUAL_ENV=/opt/venv uv pip install --no-cache "."
+# A virtual environment rather than a system install: it copies cleanly into the runtime
+# layer and keeps the image free of pip metadata. The sync is --locked, so the image is
+# built from the same resolution CI tested -- an image built from a different one is a
+# different product. uvicorn[standard] already brings uvloop and httptools.
+# UV_PROJECT_ENVIRONMENT, not VIRTUAL_ENV: `uv sync` manages the project's own
+# environment and would otherwise build one at /build/.venv, which the runtime stage
+# never copies -- an image that builds cleanly and then cannot find its own package.
+RUN UV_PROJECT_ENVIRONMENT=/opt/venv uv sync --locked --no-dev --no-editable --no-cache
 
 
 FROM python:3.12-slim AS runtime

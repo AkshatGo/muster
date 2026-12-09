@@ -1,4 +1,4 @@
-# The build needs pyproject.toml, README.md, src/, migrations/ and scripts/. Everything
+# The build needs pyproject.toml, uv.lock, README.md, src/, migrations/ and scripts/. Everything
 # else is context the daemon has to copy for nothing -- without this file the context is
 # over 70 MB, most of it the local virtual environment and git history.
 
