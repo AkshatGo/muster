@@ -6,8 +6,10 @@
 --
 -- Row-level security, the append-only journal role and the monthly partitions are in
 -- the migrations that follow this one.
+--
+-- Every statement uses IF NOT EXISTS, so this file is safe to re-run.
 
-CREATE TABLE workspaces (
+CREATE TABLE IF NOT EXISTS workspaces (
 	id VARCHAR(64) NOT NULL, 
 	name VARCHAR(200) NOT NULL, 
 	settings JSONB NOT NULL, 
@@ -17,9 +19,9 @@ CREATE TABLE workspaces (
 	CONSTRAINT pk_workspaces PRIMARY KEY (id)
 );
 
-CREATE INDEX ix_workspaces_created_at ON workspaces (created_at);
+CREATE INDEX IF NOT EXISTS ix_workspaces_created_at ON workspaces (created_at);
 
-CREATE TABLE tasks (
+CREATE TABLE IF NOT EXISTS tasks (
 	id VARCHAR(64) NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	work_order_id VARCHAR(64), 
@@ -36,15 +38,15 @@ CREATE TABLE tasks (
 	CONSTRAINT pk_tasks PRIMARY KEY (id, workspace_id)
 );
 
-CREATE INDEX ix_tasks_created_at ON tasks (created_at);
+CREATE INDEX IF NOT EXISTS ix_tasks_created_at ON tasks (created_at);
 
-CREATE INDEX ix_tasks_status ON tasks (status);
+CREATE INDEX IF NOT EXISTS ix_tasks_status ON tasks (status);
 
-CREATE INDEX ix_tasks_work_order_id ON tasks (work_order_id);
+CREATE INDEX IF NOT EXISTS ix_tasks_work_order_id ON tasks (work_order_id);
 
-CREATE INDEX ix_tasks_workspace_id ON tasks (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_tasks_workspace_id ON tasks (workspace_id);
 
-CREATE TABLE journal (
+CREATE TABLE IF NOT EXISTS journal (
 	id BIGSERIAL NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	task_id VARCHAR(64) NOT NULL, 
@@ -71,15 +73,15 @@ CREATE TABLE journal (
 	CONSTRAINT uq_journal_workspace_id_task_id_seq UNIQUE (workspace_id, task_id, seq)
 );
 
-CREATE INDEX ix_journal_drill ON journal (workspace_id, is_drill);
+CREATE INDEX IF NOT EXISTS ix_journal_drill ON journal (workspace_id, is_drill);
 
-CREATE INDEX ix_journal_idempotency ON journal (workspace_id, idempotency_key);
+CREATE INDEX IF NOT EXISTS ix_journal_idempotency ON journal (workspace_id, idempotency_key);
 
-CREATE INDEX ix_journal_task ON journal (workspace_id, task_id, seq);
+CREATE INDEX IF NOT EXISTS ix_journal_task ON journal (workspace_id, task_id, seq);
 
-CREATE INDEX ix_journal_type_created ON journal (workspace_id, type, created_at);
+CREATE INDEX IF NOT EXISTS ix_journal_type_created ON journal (workspace_id, type, created_at);
 
-CREATE TABLE amendments (
+CREATE TABLE IF NOT EXISTS amendments (
 	id VARCHAR(64) NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	task_id VARCHAR(64) NOT NULL, 
@@ -104,21 +106,21 @@ CREATE TABLE amendments (
 	CONSTRAINT pk_amendments PRIMARY KEY (id)
 );
 
-CREATE INDEX ix_amendments_created_at ON amendments (created_at);
+CREATE INDEX IF NOT EXISTS ix_amendments_created_at ON amendments (created_at);
 
-CREATE INDEX ix_amendments_intent_id ON amendments (intent_id);
+CREATE INDEX IF NOT EXISTS ix_amendments_intent_id ON amendments (intent_id);
 
-CREATE INDEX ix_amendments_pending ON amendments (workspace_id, status, expires_at);
+CREATE INDEX IF NOT EXISTS ix_amendments_pending ON amendments (workspace_id, status, expires_at);
 
-CREATE INDEX ix_amendments_source_key ON amendments (source_key);
+CREATE INDEX IF NOT EXISTS ix_amendments_source_key ON amendments (source_key);
 
-CREATE INDEX ix_amendments_status ON amendments (status);
+CREATE INDEX IF NOT EXISTS ix_amendments_status ON amendments (status);
 
-CREATE INDEX ix_amendments_task ON amendments (workspace_id, task_id);
+CREATE INDEX IF NOT EXISTS ix_amendments_task ON amendments (workspace_id, task_id);
 
-CREATE INDEX ix_amendments_workspace_id ON amendments (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_amendments_workspace_id ON amendments (workspace_id);
 
-CREATE TABLE drills (
+CREATE TABLE IF NOT EXISTS drills (
 	id VARCHAR(64) NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	kind VARCHAR(32) NOT NULL, 
@@ -138,19 +140,19 @@ CREATE TABLE drills (
 	CONSTRAINT pk_drills PRIMARY KEY (id)
 );
 
-CREATE INDEX ix_drills_created_at ON drills (created_at);
+CREATE INDEX IF NOT EXISTS ix_drills_created_at ON drills (created_at);
 
-CREATE INDEX ix_drills_kind ON drills (kind);
+CREATE INDEX IF NOT EXISTS ix_drills_kind ON drills (kind);
 
-CREATE INDEX ix_drills_outcome ON drills (outcome);
+CREATE INDEX IF NOT EXISTS ix_drills_outcome ON drills (outcome);
 
-CREATE INDEX ix_drills_scoreboard ON drills (workspace_id, target_check, outcome);
+CREATE INDEX IF NOT EXISTS ix_drills_scoreboard ON drills (workspace_id, target_check, outcome);
 
-CREATE INDEX ix_drills_target_check ON drills (target_check);
+CREATE INDEX IF NOT EXISTS ix_drills_target_check ON drills (target_check);
 
-CREATE INDEX ix_drills_workspace_id ON drills (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_drills_workspace_id ON drills (workspace_id);
 
-CREATE TABLE check_scores (
+CREATE TABLE IF NOT EXISTS check_scores (
 	id BIGSERIAL NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	subject VARCHAR(120) NOT NULL, 
@@ -164,9 +166,9 @@ CREATE TABLE check_scores (
 	CONSTRAINT uq_check_scores_workspace_id_subject_scope UNIQUE (workspace_id, subject, scope)
 );
 
-CREATE INDEX ix_check_scores_workspace_id ON check_scores (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_check_scores_workspace_id ON check_scores (workspace_id);
 
-CREATE TABLE steering_state (
+CREATE TABLE IF NOT EXISTS steering_state (
 	id BIGSERIAL NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	subject VARCHAR(120) NOT NULL, 
@@ -179,9 +181,9 @@ CREATE TABLE steering_state (
 	CONSTRAINT uq_steering_state_workspace_id_subject_action UNIQUE (workspace_id, subject, action)
 );
 
-CREATE INDEX ix_steering_state_workspace_id ON steering_state (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_steering_state_workspace_id ON steering_state (workspace_id);
 
-CREATE TABLE reviewer_time (
+CREATE TABLE IF NOT EXISTS reviewer_time (
 	id BIGSERIAL NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	reviewer_id VARCHAR(64) NOT NULL, 
@@ -191,11 +193,11 @@ CREATE TABLE reviewer_time (
 	CONSTRAINT pk_reviewer_time PRIMARY KEY (id)
 );
 
-CREATE INDEX ix_reviewer_time_card ON reviewer_time (workspace_id, card_id);
+CREATE INDEX IF NOT EXISTS ix_reviewer_time_card ON reviewer_time (workspace_id, card_id);
 
-CREATE INDEX ix_reviewer_time_workspace_id ON reviewer_time (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_reviewer_time_workspace_id ON reviewer_time (workspace_id);
 
-CREATE TABLE downstream_receipts (
+CREATE TABLE IF NOT EXISTS downstream_receipts (
 	id BIGSERIAL NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	idempotency_key VARCHAR(64) NOT NULL, 
@@ -210,9 +212,9 @@ CREATE TABLE downstream_receipts (
 	CONSTRAINT uq_downstream_receipts_workspace_id_idempotency_key UNIQUE (workspace_id, idempotency_key)
 );
 
-CREATE INDEX ix_downstream_receipts_workspace_id ON downstream_receipts (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_downstream_receipts_workspace_id ON downstream_receipts (workspace_id);
 
-CREATE TABLE replay_cache (
+CREATE TABLE IF NOT EXISTS replay_cache (
 	id BIGSERIAL NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	cache_key VARCHAR(64) NOT NULL, 
@@ -228,9 +230,9 @@ CREATE TABLE replay_cache (
 	CONSTRAINT uq_replay_cache_workspace_id_cache_key UNIQUE (workspace_id, cache_key)
 );
 
-CREATE INDEX ix_replay_cache_workspace_id ON replay_cache (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_replay_cache_workspace_id ON replay_cache (workspace_id);
 
-CREATE TABLE webhook_endpoints (
+CREATE TABLE IF NOT EXISTS webhook_endpoints (
 	id VARCHAR(64) NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	url VARCHAR(600) NOT NULL, 
@@ -241,11 +243,11 @@ CREATE TABLE webhook_endpoints (
 	CONSTRAINT pk_webhook_endpoints PRIMARY KEY (id)
 );
 
-CREATE INDEX ix_webhook_endpoints_created_at ON webhook_endpoints (created_at);
+CREATE INDEX IF NOT EXISTS ix_webhook_endpoints_created_at ON webhook_endpoints (created_at);
 
-CREATE INDEX ix_webhook_endpoints_workspace_id ON webhook_endpoints (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_webhook_endpoints_workspace_id ON webhook_endpoints (workspace_id);
 
-CREATE TABLE webhook_deliveries (
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
 	id VARCHAR(64) NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	endpoint_id VARCHAR(64) NOT NULL, 
@@ -260,13 +262,13 @@ CREATE TABLE webhook_deliveries (
 	CONSTRAINT pk_webhook_deliveries PRIMARY KEY (id)
 );
 
-CREATE INDEX ix_webhook_deliveries_event ON webhook_deliveries (event);
+CREATE INDEX IF NOT EXISTS ix_webhook_deliveries_event ON webhook_deliveries (event);
 
-CREATE INDEX ix_webhook_deliveries_pending ON webhook_deliveries (workspace_id, status, next_try);
+CREATE INDEX IF NOT EXISTS ix_webhook_deliveries_pending ON webhook_deliveries (workspace_id, status, next_try);
 
-CREATE INDEX ix_webhook_deliveries_workspace_id ON webhook_deliveries (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_webhook_deliveries_workspace_id ON webhook_deliveries (workspace_id);
 
-CREATE TABLE actors (
+CREATE TABLE IF NOT EXISTS actors (
 	id VARCHAR(64) NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	email VARCHAR(320) NOT NULL, 
@@ -281,11 +283,11 @@ CREATE TABLE actors (
 	CONSTRAINT fk_actors_workspace_id FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
 );
 
-CREATE INDEX ix_actors_created_at ON actors (created_at);
+CREATE INDEX IF NOT EXISTS ix_actors_created_at ON actors (created_at);
 
-CREATE INDEX ix_actors_workspace_id ON actors (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_actors_workspace_id ON actors (workspace_id);
 
-CREATE TABLE api_keys (
+CREATE TABLE IF NOT EXISTS api_keys (
 	id VARCHAR(64) NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	name VARCHAR(200) NOT NULL, 
@@ -300,11 +302,11 @@ CREATE TABLE api_keys (
 	CONSTRAINT uq_api_keys_key_hash UNIQUE (key_hash)
 );
 
-CREATE INDEX ix_api_keys_created_at ON api_keys (created_at);
+CREATE INDEX IF NOT EXISTS ix_api_keys_created_at ON api_keys (created_at);
 
-CREATE INDEX ix_api_keys_workspace_id ON api_keys (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_api_keys_workspace_id ON api_keys (workspace_id);
 
-CREATE TABLE record_sources (
+CREATE TABLE IF NOT EXISTS record_sources (
 	id VARCHAR(64) NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	system VARCHAR(100) NOT NULL, 
@@ -318,13 +320,13 @@ CREATE TABLE record_sources (
 	CONSTRAINT fk_record_sources_workspace_id FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
 );
 
-CREATE INDEX ix_record_sources_created_at ON record_sources (created_at);
+CREATE INDEX IF NOT EXISTS ix_record_sources_created_at ON record_sources (created_at);
 
-CREATE INDEX ix_record_sources_task_type ON record_sources (task_type);
+CREATE INDEX IF NOT EXISTS ix_record_sources_task_type ON record_sources (task_type);
 
-CREATE INDEX ix_record_sources_workspace_id ON record_sources (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_record_sources_workspace_id ON record_sources (workspace_id);
 
-CREATE TABLE work_orders (
+CREATE TABLE IF NOT EXISTS work_orders (
 	id VARCHAR(64) NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	task_type VARCHAR(100) NOT NULL, 
@@ -348,15 +350,15 @@ CREATE TABLE work_orders (
 	CONSTRAINT fk_work_orders_workspace_id FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
 );
 
-CREATE INDEX ix_work_orders_created_at ON work_orders (created_at);
+CREATE INDEX IF NOT EXISTS ix_work_orders_created_at ON work_orders (created_at);
 
-CREATE INDEX ix_work_orders_task_type ON work_orders (task_type);
+CREATE INDEX IF NOT EXISTS ix_work_orders_task_type ON work_orders (task_type);
 
-CREATE INDEX ix_work_orders_workspace_id ON work_orders (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_work_orders_workspace_id ON work_orders (workspace_id);
 
-CREATE INDEX ix_work_orders_workspace_status ON work_orders (workspace_id, status);
+CREATE INDEX IF NOT EXISTS ix_work_orders_workspace_status ON work_orders (workspace_id, status);
 
-CREATE TABLE lines (
+CREATE TABLE IF NOT EXISTS lines (
 	line_id VARCHAR(64) NOT NULL, 
 	workspace_id VARCHAR(64) NOT NULL, 
 	work_order_id VARCHAR(64) NOT NULL, 
@@ -376,10 +378,10 @@ CREATE TABLE lines (
 	CONSTRAINT fk_lines_work_order_id FOREIGN KEY(work_order_id) REFERENCES work_orders (id)
 );
 
-CREATE INDEX ix_lines_tool_target ON lines (workspace_id, tool, target);
+CREATE INDEX IF NOT EXISTS ix_lines_tool_target ON lines (workspace_id, tool, target);
 
-CREATE INDEX ix_lines_work_order ON lines (workspace_id, work_order_id);
+CREATE INDEX IF NOT EXISTS ix_lines_work_order ON lines (workspace_id, work_order_id);
 
-CREATE INDEX ix_lines_work_order_id ON lines (work_order_id);
+CREATE INDEX IF NOT EXISTS ix_lines_work_order_id ON lines (work_order_id);
 
-CREATE INDEX ix_lines_workspace_id ON lines (workspace_id);
+CREATE INDEX IF NOT EXISTS ix_lines_workspace_id ON lines (workspace_id);

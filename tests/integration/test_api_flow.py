@@ -580,3 +580,72 @@ async def test_a_card_records_its_place_in_the_journal(api: AsyncClient) -> None
     )
     assert entry["type"] == "AMENDMENT_REQUESTED"
     assert entry["payload"]["amendment_id"] == card["amendment_id"]
+
+
+async def test_an_approved_card_does_not_eat_the_plans_headroom(
+    api: AsyncClient, as_reviewer: dict[str, str], ledger: LedgerToolAdapter
+) -> None:
+    """A card is work the plan did not cover, approved separately.
+
+    If an approved amendment consumed the work order's running-total ceiling, approving
+    one extra refund could block a refund that was already signed for -- which would
+    punish the reviewer for doing their job. The backstop therefore counts only actions
+    the plan itself authorised.
+    """
+    flow = await _build_and_sign(api)
+    task_id = flow["task"]["task_id"]
+
+    card_payload = {
+        "task_id": task_id,
+        "tool": "issue_refund",
+        "target": "order:1011",
+        "arguments": {"amount": "45.00", "payee": "pm_1011"},
+        "record_facts": {"order_total": "45.00", "payment_method_id": "pm_1011"},
+        "intent_id": "IN_extra_refund",
+    }
+    card = (await api.post("/v1/actions:execute", json=card_payload)).json()
+    await api.post(
+        f"/v1/amendments/{card['amendment_id']}:decide",
+        json={"decision": "approve"},
+        headers=as_reviewer,
+    )
+    assert (await api.post("/v1/actions:execute", json=card_payload)).json()["verdict"] == (
+        "executed"
+    )
+
+    # Every signed line must still run: the plan's ceiling covers the plan, not the card.
+    for target, amount, payee in (
+        ("order:1003", "64.20", "pm_1003"),
+        ("order:1004", "128.50", "pm_1004"),
+        ("order:1007", "39.99", "pm_1007"),
+    ):
+        response = await api.post(
+            "/v1/actions:execute",
+            json={
+                "task_id": task_id,
+                "tool": "issue_refund",
+                "target": target,
+                "arguments": {"amount": amount, "payee": payee},
+            },
+        )
+        assert response.json()["verdict"] == "executed", (target, response.json())
+
+    assert ledger.effect_count == 4
+
+
+async def test_building_the_same_plan_twice_at_once_is_a_clear_conflict(api: AsyncClient) -> None:
+    """Work order ids are derived from their contents, which keeps a build reproducible.
+
+    The cost is that two identical builds at the same instant are the same work order.
+    That is almost always a double submit, so it must read as a conflict rather than as
+    a database error.
+    """
+    first = await api.post("/v1/work-orders:build", json={"source_id": "returns_queue"})
+    assert first.status_code == 201
+
+    again = await api.post("/v1/work-orders:build", json={"source_id": "returns_queue"})
+    assert again.status_code == 409
+    body = again.json()["error"]
+    assert body["code"] == "conflict"
+    assert "reuse that draft" in body["message"]
+    assert body["details"]["work_order_id"] == first.json()["work_order"]["id"]

@@ -8,7 +8,9 @@ pattern; the assertion is the same every time.
 
 from __future__ import annotations
 
+import itertools
 from contextlib import suppress
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -20,6 +22,12 @@ from muster.errors import MusterError
 from muster.plugs.action import ActionPlug
 from muster.plugs.recovery import Recovery
 from muster.plugs.tools import LedgerToolAdapter, ToolRegistry
+
+# Each generated example needs its own intent id. Deriving one from hash() of the drawn
+# values would be salted per process and could repeat within a run, and a repeated
+# intent id means the second example exercises the replay path instead of the crash
+# path -- quietly weakening the test rather than failing it.
+_EXAMPLE = itertools.count()
 
 CRASH_POINTS = [
     "before_reserve",
@@ -138,16 +146,25 @@ async def test_retrying_the_same_intent_after_a_crash_pays_once(
 )
 async def test_random_fault_sequences_never_double_pay(
     runtime: Any,
-    signed_work_order: dict[str, Any],
     ledger: LedgerToolAdapter,
     registry: ToolRegistry,
     faults: list[str],
     crash_at: str | None,
 ) -> None:
+    """Every example gets its own signed plan.
+
+    Hypothesis shares a function-scoped fixture across all examples, so without a fresh
+    work order each example would consume lines the next one needs -- and the test would
+    fail on an exhausted fixture rather than on a real invariant violation.
+    """
     ledger.effects.clear()
     ledger.calls.clear()
     ledger.timeout_times = faults.count("timeout")
     ledger.fail_times = faults.count("transient")
+
+    work_order_id, task_id = await _fresh_plan(runtime)
+    order = await runtime.work_orders.get(workspace_id="ws_test", work_order_id=work_order_id)
+    line = next(item for item in order.lines if item.tool == "issue_refund")
 
     plug = ActionPlug(
         database=runtime.database,
@@ -156,13 +173,8 @@ async def test_random_fault_sequences_never_double_pay(
         max_attempts=3,
         sleep=_no_sleep,
     )
-    work_order_id = signed_work_order["work_order_id"]
-    task_id = signed_work_order["task_id"]
-    order = await runtime.work_orders.get(workspace_id="ws_test", work_order_id=work_order_id)
-    line = next(item for item in order.lines if item.tool == "issue_refund" and item.uses_left)
-
     intent = Intent(
-        intent_id=f"IN_{abs(hash(tuple(faults))) % 10**8}_{crash_at}",
+        intent_id=f"IN_example_{next(_EXAMPLE)}",
         workspace_id="ws_test",
         task_id=task_id,
         tool="issue_refund",
@@ -187,6 +199,29 @@ async def test_random_fault_sequences_never_double_pay(
     assert len(keys) <= 1, "every attempt must reuse the same idempotency key"
     if ledger.calls:
         assert keys == {line.line_id}, "the line id is the idempotency key"
+
+
+async def _fresh_plan(runtime: Any) -> tuple[str, str]:
+    """Build and sign a new work order, and start a task against it.
+
+    The clock moves first: work order ids are derived from their contents *and the
+    instant*, which is what makes a build reproducible, so two builds frozen at the same
+    moment are the same work order. A real clock never stands still.
+    """
+    runtime.clock.advance(timedelta(minutes=1))
+    build = await runtime.work_orders.build(
+        workspace_id="ws_test", source_id="returns_queue", created_by="signer@example.com"
+    )
+    await runtime.work_orders.sign(
+        workspace_id="ws_test",
+        work_order_id=build.work_order.id,
+        signer="signer@example.com",
+        signer_roles=["signer"],
+    )
+    task = await runtime.agents.start_task(
+        workspace_id="ws_test", work_order_id=build.work_order.id
+    )
+    return build.work_order.id, task["task_id"]
 
 
 async def _no_sleep(_seconds: float) -> None:

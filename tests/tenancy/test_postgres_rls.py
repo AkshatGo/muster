@@ -25,7 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
-from muster.cli import _split_sql
+from muster.migrate import split_sql
 
 ADMIN_URL = os.environ.get("MUSTER_TEST_POSTGRES_URL", "")
 APP_PASSWORD = "app-role-test-password"
@@ -71,7 +71,7 @@ async def pg() -> AsyncIterator[tuple[AsyncConnection, AsyncConnection]]:
     admin_engine = create_async_engine(_with_database(ADMIN_URL, database_name), future=True)
     async with admin_engine.begin() as connection:
         for name in sorted(MIGRATIONS.glob("*.sql")):
-            for statement in _split_sql(name.read_text()):
+            for statement in split_sql(name.read_text()):
                 await connection.execute(text(statement))
         await connection.execute(text("GRANT muster_app TO muster_app_login"))
         await connection.execute(text("GRANT USAGE ON SCHEMA public TO muster_app"))

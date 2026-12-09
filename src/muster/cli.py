@@ -77,35 +77,73 @@ def worker(
 def migrate(
     dev: bool = typer.Option(False, help="Create tables directly instead of running SQL."),
     sql_dir: Path = typer.Option(Path("migrations/sql"), help="Directory of .sql files."),
+    only: list[str] = typer.Option(None, "--only", help="Apply just these filenames (repeatable)."),
+    rerun: list[str] = typer.Option(
+        None,
+        "--rerun",
+        help=(
+            "Apply these filenames again even though the ledger has them, updating the "
+            "recorded checksum. For a migration that shipped broken and was corrected."
+        ),
+    ),
+    baseline: bool = typer.Option(
+        False,
+        "--baseline",
+        help=(
+            "Record the files as applied WITHOUT running them. For a database that was "
+            "migrated before the ledger existed."
+        ),
+    ),
 ) -> None:
-    """Apply the schema.
+    """Apply the schema, skipping anything already applied.
 
     Production runs the numbered SQL files, which also install row-level security and
-    the journal's monthly partitions. ``--dev`` creates the tables from the models,
-    which is what the test suite does.
-    """
-    from sqlalchemy import text
+    the journal's monthly partitions. Applied files are recorded with their checksum, so
+    running this twice is a no-op and editing applied history is refused.
 
+    ``--dev`` creates the tables from the models instead, which is what the test suite
+    does; it installs no row-level security, so never use it for production.
+    """
     from muster.journal.db import Database
+    from muster.migrate import apply_migrations
+    from muster.migrate import baseline as record_baseline
 
     settings = get_settings()
     database = Database(settings)
 
     async def run() -> None:
-        if dev or database.is_sqlite:
-            await database.create_all()
-            console.print("[green]schema created from the models[/green]")
-        else:
-            files = sorted(sql_dir.glob("*.sql"))
-            if not files:
-                raise typer.BadParameter(f"no .sql files in {sql_dir}")
-            async with database.engine.begin() as connection:
-                for file in files:
-                    console.print(f"applying {file.name}")
-                    for statement in _split_sql(file.read_text()):
-                        await connection.execute(text(statement))
-            console.print(f"[green]applied {len(files)} migration file(s)[/green]")
-        await database.dispose()
+        try:
+            if dev or database.is_sqlite:
+                await database.create_all()
+                console.print("[green]schema created from the models[/green]")
+                return
+            if baseline:
+                recorded = await record_baseline(
+                    database.engine, sql_dir=sql_dir, only=only or None
+                )
+                for name in recorded.baselined:
+                    console.print(f"[yellow]recorded as applied (not run)[/yellow] {name}")
+                console.print(
+                    f"[green]{len(recorded.baselined)} baselined, "
+                    f"{len(recorded.skipped)} already recorded[/green]"
+                )
+                return
+            report = await apply_migrations(
+                database.engine,
+                sql_dir=sql_dir,
+                only=only or None,
+                rerun=rerun or None,
+            )
+            for name in report.applied:
+                console.print(f"applied {name}")
+            for name in report.skipped:
+                console.print(f"[dim]already applied, skipped {name}[/dim]")
+            console.print(
+                f"[green]{len(report.applied)} applied, {len(report.skipped)} already "
+                "up to date[/green]"
+            )
+        finally:
+            await database.dispose()
 
     asyncio.run(run())
 
@@ -364,38 +402,6 @@ def _print_eval(report: dict[str, Any]) -> None:
     for name, detail in gates["checks"].items():
         mark = "[green]ok[/green]" if detail["passed"] else "[red]fail[/red]"
         console.print(f"  {mark} {name}: {detail['detail']}")
-
-
-def _split_sql(text: str) -> list[str]:
-    """Split a migration file into statements.
-
-    Postgres migrations define functions, whose bodies are dollar-quoted and full of
-    semicolons. So the split tracks whether it is inside a ``$$ ... $$`` body and only
-    ends a statement on a semicolon outside one.
-    """
-    statements: list[str] = []
-    buffer: list[str] = []
-    in_dollar = False
-
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not buffer and (not stripped or stripped.startswith("--")):
-            continue
-        # An odd number of markers on a line crosses a boundary; an even number opens
-        # and closes within the line.
-        if line.count("$$") % 2 == 1:
-            in_dollar = not in_dollar
-        buffer.append(line)
-        if stripped.endswith(";") and not in_dollar:
-            statement = "\n".join(buffer).strip().rstrip(";").strip()
-            if statement:
-                statements.append(statement)
-            buffer = []
-
-    remainder = "\n".join(buffer).strip().rstrip(";").strip()
-    if remainder:
-        statements.append(remainder)
-    return statements
 
 
 def main() -> None:

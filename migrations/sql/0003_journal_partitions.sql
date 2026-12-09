@@ -7,21 +7,32 @@
 --
 -- Run this before volume grows. It rebuilds the table, so it takes a lock proportional
 -- to the data already present; on an empty or small install it is instant.
+--
+-- Every step is guarded, because an unguarded version of this file is dangerous: run
+-- twice, it renamed the partitioned journal out of the way, built a fresh one, found
+-- the partition names already taken, and left a partitioned table with no partitions --
+-- at which point every write fails with "no partition of relation journal found". The
+-- migration ledger should stop a second run, but a migration this destructive must not
+-- rely on bookkeeping to be safe.
 
--- The old table keeps its constraint and index names, which the partitioned table
--- needs, so rename them out of the way first. The old table is dropped at the end of
--- this migration; the renames exist only so both can coexist while rows are copied.
-ALTER TABLE journal RENAME TO journal_unpartitioned;
-ALTER TABLE journal_unpartitioned
-    RENAME CONSTRAINT pk_journal TO pk_journal_unpartitioned;
-ALTER TABLE journal_unpartitioned
-    RENAME CONSTRAINT uq_journal_workspace_id_task_id_seq TO uq_journal_unpartitioned_seq;
-ALTER INDEX IF EXISTS ix_journal_task RENAME TO ix_journal_unpartitioned_task;
-ALTER INDEX IF EXISTS ix_journal_idempotency RENAME TO ix_journal_unpartitioned_idem;
-ALTER INDEX IF EXISTS ix_journal_type_created RENAME TO ix_journal_unpartitioned_type;
-ALTER INDEX IF EXISTS ix_journal_drill RENAME TO ix_journal_unpartitioned_drill;
+-- Step 1: rename the old table out of the way, but only if it is still an ordinary
+-- table. If the journal is already partitioned there is nothing to convert.
+DO $$
+BEGIN
+    IF (SELECT relkind FROM pg_class WHERE relname = 'journal' AND relnamespace = current_schema()::regnamespace) = 'r' THEN
+        EXECUTE 'ALTER TABLE journal RENAME TO journal_unpartitioned';
+        EXECUTE 'ALTER TABLE journal_unpartitioned RENAME CONSTRAINT pk_journal TO pk_journal_unpartitioned';
+        EXECUTE 'ALTER TABLE journal_unpartitioned RENAME CONSTRAINT uq_journal_workspace_id_task_id_seq TO uq_journal_unpartitioned_seq';
+        EXECUTE 'ALTER INDEX IF EXISTS ix_journal_task RENAME TO ix_journal_unpartitioned_task';
+        EXECUTE 'ALTER INDEX IF EXISTS ix_journal_idempotency RENAME TO ix_journal_unpartitioned_idem';
+        EXECUTE 'ALTER INDEX IF EXISTS ix_journal_type_created RENAME TO ix_journal_unpartitioned_type';
+        EXECUTE 'ALTER INDEX IF EXISTS ix_journal_drill RENAME TO ix_journal_unpartitioned_drill';
+    END IF;
+END
+$$;
 
-CREATE TABLE journal (
+-- Step 2: the partitioned journal.
+CREATE TABLE IF NOT EXISTS journal (
     id BIGSERIAL NOT NULL,
     workspace_id VARCHAR(64) NOT NULL,
     task_id VARCHAR(64) NOT NULL,
@@ -50,10 +61,10 @@ CREATE TABLE journal (
         UNIQUE (workspace_id, task_id, seq, created_at)
 ) PARTITION BY RANGE (created_at);
 
-CREATE INDEX ix_journal_task ON journal (workspace_id, task_id, seq);
-CREATE INDEX ix_journal_idempotency ON journal (workspace_id, idempotency_key);
-CREATE INDEX ix_journal_type_created ON journal (workspace_id, type, created_at);
-CREATE INDEX ix_journal_drill ON journal (workspace_id, is_drill);
+CREATE INDEX IF NOT EXISTS ix_journal_task ON journal (workspace_id, task_id, seq);
+CREATE INDEX IF NOT EXISTS ix_journal_idempotency ON journal (workspace_id, idempotency_key);
+CREATE INDEX IF NOT EXISTS ix_journal_type_created ON journal (workspace_id, type, created_at);
+CREATE INDEX IF NOT EXISTS ix_journal_drill ON journal (workspace_id, is_drill);
 
 -- Create the partition a timestamp belongs to, if it does not exist yet. Called by the
 -- maintenance job each month and by the writer as a safety net.
@@ -67,14 +78,31 @@ DECLARE
     end_at date := (date_trunc('month', at) + interval '1 month')::date;
     name text := format('journal_%s', to_char(start_at, 'YYYY_MM'));
 BEGIN
-    IF to_regclass(name) IS NULL THEN
-        EXECUTE format(
-            'CREATE TABLE %I PARTITION OF journal FOR VALUES FROM (%L) TO (%L)',
-            name, start_at, end_at
-        );
-        EXECUTE format('GRANT SELECT, INSERT ON %I TO muster_app', name);
-        EXECUTE format('GRANT SELECT ON %I TO muster_readonly', name);
+    -- Attached already: nothing to do.
+    IF EXISTS (
+        SELECT 1
+        FROM pg_inherits i
+        JOIN pg_class child ON child.oid = i.inhrelid
+        JOIN pg_class parent ON parent.oid = i.inhparent
+        WHERE parent.relname = 'journal' AND child.relname = name
+    ) THEN
+        RETURN name;
     END IF;
+
+    -- A relation of that name exists but is not a partition of this journal. Creating
+    -- one would fail; ignoring it would leave a month with nowhere to write. Say so.
+    IF to_regclass(name) IS NOT NULL THEN
+        RAISE EXCEPTION
+            'relation % exists but is not a partition of journal; detach or drop it before continuing',
+            name;
+    END IF;
+
+    EXECUTE format(
+        'CREATE TABLE %I PARTITION OF journal FOR VALUES FROM (%L) TO (%L)',
+        name, start_at, end_at
+    );
+    EXECUTE format('GRANT SELECT, INSERT ON %I TO muster_app', name);
+    EXECUTE format('GRANT SELECT ON %I TO muster_readonly', name);
     RETURN name;
 END
 $$;
@@ -106,30 +134,36 @@ $$;
 SELECT muster_ensure_journal_partition(now());
 SELECT muster_ensure_journal_partition(now() + interval '1 month');
 
+-- Step 3: a partition for every month the existing rows came from, then copy them
+-- across and drop the old table. All of it is skipped when there is nothing to convert.
 DO $$
 DECLARE
     moment timestamptz;
 BEGIN
+    IF to_regclass('journal_unpartitioned') IS NULL THEN
+        RETURN;
+    END IF;
+
     FOR moment IN
         SELECT DISTINCT date_trunc('month', created_at) FROM journal_unpartitioned
     LOOP
         PERFORM muster_ensure_journal_partition(moment);
     END LOOP;
+
+    INSERT INTO journal (
+        workspace_id, task_id, seq, type, line_id, idempotency_key, intent_id,
+        work_order_id, drill_id, actor_id, tool, target, payload, payload_hash,
+        prev_hash, entry_hash, cost_usd, amount_usd, is_drill, redacted_at, created_at
+    )
+    SELECT
+        workspace_id, task_id, seq, type, line_id, idempotency_key, intent_id,
+        work_order_id, drill_id, actor_id, tool, target, payload, payload_hash,
+        prev_hash, entry_hash, cost_usd, amount_usd, is_drill, redacted_at, created_at
+    FROM journal_unpartitioned;
+
+    DROP TABLE journal_unpartitioned;
 END
 $$;
-
-INSERT INTO journal (
-    workspace_id, task_id, seq, type, line_id, idempotency_key, intent_id,
-    work_order_id, drill_id, actor_id, tool, target, payload, payload_hash,
-    prev_hash, entry_hash, cost_usd, amount_usd, is_drill, redacted_at, created_at
-)
-SELECT
-    workspace_id, task_id, seq, type, line_id, idempotency_key, intent_id,
-    work_order_id, drill_id, actor_id, tool, target, payload, payload_hash,
-    prev_hash, entry_hash, cost_usd, amount_usd, is_drill, redacted_at, created_at
-FROM journal_unpartitioned;
-
-DROP TABLE journal_unpartitioned;
 
 ALTER TABLE journal ENABLE ROW LEVEL SECURITY;
 ALTER TABLE journal FORCE ROW LEVEL SECURITY;

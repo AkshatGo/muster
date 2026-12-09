@@ -204,11 +204,18 @@ class JournalRepo:
         return set((await self.session.execute(statement)).scalars())
 
     async def usage_for_work_order(self, work_order_id: str) -> Usage:
-        """Running totals per tool: every journalled INTENT counts, in flight included.
+        """Running totals per tool for actions the *plan* authorised.
 
-        Counting from INTENT rather than COMMIT is deliberate. The backstop must bind
-        before the money moves, and an intent whose outcome is unknown after a crash has
-        to count against the ceiling until reconciliation says otherwise.
+        Two deliberate choices here, both of which change what the backstop means.
+
+        Counting from INTENT rather than COMMIT: the backstop has to bind before the
+        money moves, and an intent whose outcome is unknown after a crash must count
+        against the ceiling until reconciliation says otherwise.
+
+        Counting only intents that consumed a line: an approved amendment is, by
+        definition, work the plan did not cover, and a person approved it separately. If
+        a card's amount ate into the plan's headroom, approving one extra refund could
+        block a refund that was signed for -- punishing the reviewer for doing their job.
         """
         statement = (
             select(
@@ -220,6 +227,7 @@ class JournalRepo:
                 JournalEntry.workspace_id == self.workspace_id,
                 JournalEntry.work_order_id == work_order_id,
                 JournalEntry.type.in_(IN_FLIGHT_TYPES),
+                JournalEntry.line_id.is_not(None),
                 JournalEntry.is_drill.is_(False),
             )
             .group_by(JournalEntry.tool)

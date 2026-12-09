@@ -6,6 +6,8 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
+
 from muster.clock import SYSTEM_CLOCK, Clock
 from muster.core.canonical import approval_hash
 from muster.core.models import Role, WorkOrder, WorkOrderStatus
@@ -152,6 +154,42 @@ class WorkOrderService:
             instructions=instructions or _default_instructions(source),
         )
         shadow = await self.is_shadow(workspace_id=workspace_id, source_id=source.id)
+        try:
+            await self._persist(
+                workspace_id=workspace_id,
+                result=result,
+                source=source,
+                created_by=created_by,
+                shadow=shadow,
+            )
+        except IntegrityError as exc:
+            # Work order ids are derived from their contents, which is what makes a
+            # build reproducible. The cost is that two identical builds at the same
+            # instant collide, which is almost always a double submit -- so say that,
+            # rather than surfacing a database error.
+            raise Conflict(
+                "a work order was already built from this source with the same records "
+                "at this instant; reuse that draft rather than building another",
+                source_id=source.id,
+                work_order_id=result.work_order.id,
+            ) from exc
+        logger.info(
+            "work order built",
+            work_order_id=result.work_order.id,
+            lines=len(result.work_order.lines),
+            rejected=len(result.rejected),
+        )
+        return result
+
+    async def _persist(
+        self,
+        *,
+        workspace_id: str,
+        result: BuildResult,
+        source: RecordSource,
+        created_by: str,
+        shadow: bool,
+    ) -> None:
         async with self.database.session(workspace_id) as session:
             await WorkOrderRepo(session, workspace_id).save(
                 result.work_order,
@@ -179,13 +217,6 @@ class WorkOrderService:
                 work_order_id=result.work_order.id,
                 actor_id=created_by,
             )
-        logger.info(
-            "work order built",
-            work_order_id=result.work_order.id,
-            lines=len(result.work_order.lines),
-            rejected=len(result.rejected),
-        )
-        return result
 
     async def get(self, *, workspace_id: str, work_order_id: str) -> WorkOrder:
         async with self.database.read_session(workspace_id) as session:
