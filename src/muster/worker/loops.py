@@ -57,7 +57,7 @@ class Worker:
 
     async def workspaces(self) -> list[str]:
         async with self.runtime.database.read_session() as session:
-            rows = await WorkspaceRepo(session).list()
+            rows = await WorkspaceRepo(session).workspaces()
         return [row.id for row in rows]
 
     async def run(self) -> None:
@@ -242,7 +242,7 @@ class Worker:
         closed = 0
         now = self.runtime.clock.now()
         for workspace_id in await self.workspaces():
-            for order in await self.runtime.work_orders.list(
+            for order in await self.runtime.work_orders.recent(
                 workspace_id=workspace_id, status="SIGNED", limit=200
             ):
                 expires = order.get("expires_at")

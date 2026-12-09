@@ -118,4 +118,6 @@ async def revoke_api_key(
 
 @router.get("/me")
 async def whoami(principal: PrincipalDep) -> dict[str, Any]:
-    return principal.as_dict()
+    """Who the caller is and what they may do, as Muster sees them."""
+    identity: dict[str, Any] = principal.as_dict()
+    return identity

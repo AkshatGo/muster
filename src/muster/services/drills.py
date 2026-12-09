@@ -365,12 +365,12 @@ class DrillService:
             "caught_by": caught_by.value if caught_by else None,
         }
 
-    async def list(
+    async def history(
         self, *, workspace_id: str, outcome: str | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
         """Drill history. The reviewer id is never included in this projection."""
         async with self.database.read_session(workspace_id) as session:
-            rows = await DrillRepo(session, workspace_id).list(outcome=outcome, limit=limit)
+            rows = await DrillRepo(session, workspace_id).recent(outcome=outcome, limit=limit)
         return [_drill_json(row) for row in rows]
 
     async def drills_for_reviewer(
@@ -378,7 +378,7 @@ class DrillService:
     ) -> list[dict[str, Any]]:
         """A reviewer's own drill history -- visible to them, to nobody else."""
         async with self.database.read_session(workspace_id) as session:
-            rows = await DrillRepo(session, workspace_id).list(limit=500)
+            rows = await DrillRepo(session, workspace_id).recent(limit=500)
         mine = [row for row in rows if row.reviewer_id == reviewer_id][:limit]
         return [
             {

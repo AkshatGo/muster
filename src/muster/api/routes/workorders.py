@@ -69,7 +69,7 @@ async def list_work_orders(
     limit: int = Query(default=50, ge=1, le=200),
 ) -> dict[str, Any]:
     return {
-        "work_orders": await runtime.work_orders.list(
+        "work_orders": await runtime.work_orders.recent(
             workspace_id=principal.workspace_id, status=status, limit=limit
         )
     }

@@ -70,7 +70,7 @@ class ReviewService:
         now = self.clock.now()
         async with self.database.read_session(workspace_id) as session:
             cards = AmendmentRepo(session, workspace_id)
-            rows = await cards.list(status=status or None, limit=limit)
+            rows = await cards.queue(status=status or None, limit=limit)
             cap = 0
             if reviewer_id:
                 steering = SteeringRepo(session, workspace_id)

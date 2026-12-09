@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from muster.cli import _split_sql
 
 ADMIN_URL = os.environ.get("MUSTER_TEST_POSTGRES_URL", "")
-APP_PASSWORD = "app-role-test-password"  # noqa: S105 - a throwaway role in a test database
+APP_PASSWORD = "app-role-test-password"
 
 pytestmark = [
     pytest.mark.integration,

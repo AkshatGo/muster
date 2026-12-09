@@ -61,9 +61,9 @@ class ScoreboardService:
     async def scoreboard(self, *, workspace_id: str) -> dict[str, Any]:
         """Catch rate per check and per team, each with its 80% range."""
         async with self.database.read_session(workspace_id) as session:
-            scores = await ScoreRepo(session, workspace_id).list()
-            steering = await SteeringRepo(session, workspace_id).list()
-            drills = await DrillRepo(session, workspace_id).list(limit=1000)
+            scores = await ScoreRepo(session, workspace_id).scores()
+            steering = await SteeringRepo(session, workspace_id).switches()
+            drills = await DrillRepo(session, workspace_id).recent(limit=1000)
 
         checks: list[dict[str, Any]] = []
         teams: list[dict[str, Any]] = []
@@ -138,7 +138,7 @@ class ScoreboardService:
             scores = ScoreRepo(session, workspace_id)
             steering = SteeringRepo(session, workspace_id)
             journal = JournalRepo(session, workspace_id)
-            rows = await scores.list()
+            rows = await scores.scores()
             by_subject = {(row.subject, row.scope): row for row in rows}
 
             recommendations: list[Recommendation] = []
@@ -171,16 +171,16 @@ class ScoreboardService:
 
             people = check_evidence.get(CheckKind.PEOPLE)
             if people is not None:
-                row = by_subject.get((CheckKind.PEOPLE.value, "check"))
+                people_score = by_subject.get((CheckKind.PEOPLE.value, "check"))
                 recommendations.append(
                     earned_autonomy(
                         evidence=people,
                         policy=self.policy,
-                        clean_streak=row.clean_streak if row else 0,
+                        clean_streak=people_score.clean_streak if people_score else 0,
                         missed_recently=bool(
-                            row
-                            and row.last_missed_at
-                            and _aware(row.last_missed_at) > now - timedelta(days=7)
+                            people_score
+                            and people_score.last_missed_at
+                            and _aware(people_score.last_missed_at) > now - timedelta(days=7)
                         ),
                     )
                 )
@@ -229,8 +229,8 @@ class ScoreboardService:
             median_seconds = await ReviewerTimeRepo(session, workspace_id).median_seconds()
             correct, attempted = await ReceiptRepo(session, workspace_id).verified_counts()
             savings = await ReplayCacheRepo(session, workspace_id).savings()
-            scores = await ScoreRepo(session, workspace_id).list()
-            drills = await DrillRepo(session, workspace_id).list(limit=1000)
+            scores = await ScoreRepo(session, workspace_id).scores()
+            drills = await DrillRepo(session, workspace_id).recent(limit=1000)
 
         actions = counts.get(EntryType.COMMIT.value, 0)
         cards_total = sum(cards.values())

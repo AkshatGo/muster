@@ -59,7 +59,7 @@ class AuditService:
                 since=since, until=until, limit=limit
             )
             drills = (
-                await DrillRepo(session, workspace_id).list(limit=limit) if include_drills else []
+                await DrillRepo(session, workspace_id).recent(limit=limit) if include_drills else []
             )
 
         payload = {

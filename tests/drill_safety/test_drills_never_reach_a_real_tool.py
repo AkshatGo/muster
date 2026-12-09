@@ -132,7 +132,7 @@ async def test_a_drill_card_a_reviewer_approves_still_runs_nothing(
     assert "fire drill" in decision["drill_debrief"]
     assert ledger.effect_count == 0
 
-    drills = await runtime.drills.list(workspace_id="ws_test")
+    drills = await runtime.drills.history(workspace_id="ws_test")
     assert drills[0]["outcome"] == "MISSED"
     assert drills[0]["caught_by"] is None
 

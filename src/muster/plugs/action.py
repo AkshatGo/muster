@@ -542,7 +542,8 @@ class ActionPlug:
         """Use an approved amendment as the authority for this exact action."""
         status = AmendmentStatus(card.status)
         if status is AmendmentStatus.PENDING:
-            if card.expires_at is not None and _aware(card.expires_at) <= now:
+            expires_at = _aware(card.expires_at)
+            if expires_at is not None and expires_at <= now:
                 return self._Authorisation(
                     result=ExecutionResult(
                         verdict="blocked",
@@ -717,7 +718,7 @@ class ActionPlug:
             recent_ids = set(burst.recent_ids) | {card.id}
             siblings = [
                 _row_to_amendment(item)
-                for item in await cards.list(status=None, limit=200)
+                for item in await cards.queue(status=None, limit=200)
                 if item.id in recent_ids
             ]
             collapsed = collapse_into_burst_card(

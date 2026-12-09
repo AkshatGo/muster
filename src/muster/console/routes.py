@@ -97,10 +97,10 @@ async def dashboard(request: Request) -> HTMLResponse:
     cards = await runtime.review.queue(
         workspace_id=principal.workspace_id, reviewer_id=principal.actor_id, limit=20
     )
-    drafts = await runtime.work_orders.list(
+    drafts = await runtime.work_orders.recent(
         workspace_id=principal.workspace_id, status="DRAFT", limit=10
     )
-    signed = await runtime.work_orders.list(
+    signed = await runtime.work_orders.recent(
         workspace_id=principal.workspace_id, status="SIGNED", limit=10
     )
     board = await runtime.scoreboard.scoreboard(workspace_id=principal.workspace_id)

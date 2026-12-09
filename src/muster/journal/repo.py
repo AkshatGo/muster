@@ -15,9 +15,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import and_, func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,6 +57,16 @@ from muster.journal.models import (
 )
 
 IN_FLIGHT_TYPES = (EntryType.INTENT.value,)
+
+
+def _rows_affected(result: Any) -> int:
+    """How many rows an UPDATE touched.
+
+    The conditional UPDATE is the exactly-once guarantee -- "consume this line only if
+    a use remains" -- so the count is load-bearing, not diagnostic. It lives on the
+    cursor result rather than the generic one, hence the narrowing.
+    """
+    return int(cast("CursorResult[Any]", result).rowcount)
 
 
 class JournalRepo:
@@ -379,7 +390,7 @@ class WorkOrderRepo:
         ).scalar_one_or_none()
         return list((row or {}).get("records", []))
 
-    async def list(
+    async def recent(
         self, *, status: str | None = None, task_type: str | None = None, limit: int = 50
     ) -> list[WorkOrder]:
         conditions = [WorkOrderRow.workspace_id == self.workspace_id]
@@ -439,7 +450,7 @@ class WorkOrderRepo:
                 auto_signed=auto_signed,
             )
         )
-        if result.rowcount != 1:
+        if _rows_affected(result) != 1:
             raise Conflict(f"work order {work_order_id} is not a draft")
 
     async def set_status(self, work_order_id: str, status: WorkOrderStatus) -> None:
@@ -472,7 +483,7 @@ class WorkOrderRepo:
                 consumed_at=utcnow(),
             )
         )
-        if result.rowcount != 1:
+        if _rows_affected(result) != 1:
             raise LineExhausted(f"line {line_id} has no uses left", line_id=line_id)
 
     async def release_line(self, *, line_id: str) -> None:
@@ -622,7 +633,7 @@ class AmendmentRepo:
             .first()
         )
 
-    async def list(
+    async def queue(
         self,
         *,
         status: str | None = "PENDING",
@@ -733,7 +744,7 @@ class DrillRepo:
             .first()
         )
 
-    async def list(
+    async def recent(
         self, *, outcome: str | None = None, kind: str | None = None, limit: int = 200
     ) -> list[DrillRow]:
         conditions = [DrillRow.workspace_id == self.workspace_id]
@@ -831,7 +842,7 @@ class ScoreRepo:
             .first()
         )
 
-    async def list(self, *, scope: str | None = None) -> list[CheckScore]:
+    async def scores(self, *, scope: str | None = None) -> list[CheckScore]:
         conditions = [CheckScore.workspace_id == self.workspace_id]
         if scope:
             conditions.append(CheckScore.scope == scope)
@@ -888,7 +899,7 @@ class SteeringRepo:
         )
         return bool(row)
 
-    async def list(self) -> list[SteeringState]:
+    async def switches(self) -> list[SteeringState]:
         return list(
             (
                 await self.session.execute(
@@ -1188,7 +1199,7 @@ class WorkspaceRepo:
             raise NotFound(f"workspace {workspace_id} not found")
         return row
 
-    async def list(self) -> list[Workspace]:
+    async def workspaces(self) -> list[Workspace]:
         return list((await self.session.execute(select(Workspace))).scalars())
 
     async def add_actor(
@@ -1353,7 +1364,7 @@ class RecordSourceRepo:
             raise NotFound(f"record source {source_id} not found")
         return row
 
-    async def list(self) -> list[RecordSourceRow]:
+    async def sources(self) -> list[RecordSourceRow]:
         return list(
             (
                 await self.session.execute(

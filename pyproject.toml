@@ -115,5 +115,12 @@ disallow_untyped_decorators = false
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["litellm.*", "mcp.*", "redis.*", "prometheus_client.*", "boto3.*"]
+module = [
+    "litellm.*",
+    "mcp.*",
+    "redis.*",
+    "prometheus_client.*",
+    "boto3.*",
+    "opentelemetry.*",
+]
 ignore_missing_imports = true

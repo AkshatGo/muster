@@ -194,10 +194,10 @@ async def test_the_repositories_filter_even_when_handed_another_tenants_id(
         assert await journal.export() == []
 
         cards = AmendmentRepo(session, OTHER)
-        assert await cards.list(status=None) == []
+        assert await cards.queue(status=None) == []
 
         drills = DrillRepo(session, OTHER)
-        assert await drills.list() == []
+        assert await drills.recent() == []
 
 
 async def test_a_line_from_another_tenant_cannot_be_consumed(

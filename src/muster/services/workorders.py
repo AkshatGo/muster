@@ -99,7 +99,7 @@ class WorkOrderService:
 
     async def sources(self, *, workspace_id: str) -> list[dict[str, Any]]:
         async with self.database.read_session(workspace_id) as session:
-            rows = await RecordSourceRepo(session, workspace_id).list()
+            rows = await RecordSourceRepo(session, workspace_id).sources()
             return [
                 {
                     "id": row.id,
@@ -188,11 +188,11 @@ class WorkOrderService:
             "signature_verifies": verify_signature(work_order),
         }
 
-    async def list(
+    async def recent(
         self, *, workspace_id: str, status: str | None = None, limit: int = 50
     ) -> list[dict[str, Any]]:
         async with self.database.read_session(workspace_id) as session:
-            orders = await WorkOrderRepo(session, workspace_id).list(status=status, limit=limit)
+            orders = await WorkOrderRepo(session, workspace_id).recent(status=status, limit=limit)
         return [_work_order_json(order) for order in orders]
 
     async def sign(

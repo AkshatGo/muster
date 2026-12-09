@@ -36,7 +36,7 @@ async def list_drills(
     limit: int = Query(default=100, ge=1, le=1000),
 ) -> dict[str, Any]:
     return {
-        "drills": await runtime.drills.list(
+        "drills": await runtime.drills.history(
             workspace_id=principal.workspace_id, outcome=outcome, limit=limit
         )
     }
