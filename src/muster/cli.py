@@ -1,0 +1,389 @@
+"""The ``muster`` command.
+
+Everything an operator does without the console: run the API, run the worker, apply
+migrations, seed a workspace, run the demo, verify the journal, take a signed export,
+and run the evaluation harness.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from muster.config import get_settings
+from muster.logging import configure
+
+app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="Sign the plan once, enforce it line by line, prove the gates work.",
+)
+keys_app = typer.Typer(no_args_is_help=True, help="API keys.")
+app.add_typer(keys_app, name="keys")
+console = Console()
+
+
+@app.command()
+def serve(
+    host: str = typer.Option(None, help="Bind address (defaults to MUSTER_API_HOST)."),
+    port: int = typer.Option(None, help="Port (defaults to MUSTER_API_PORT)."),
+    reload: bool = typer.Option(False, help="Reload on code changes (development only)."),
+) -> None:
+    """Run the API, the plugs and the console."""
+    import uvicorn
+
+    settings = get_settings()
+    uvicorn.run(
+        "muster.api.app:create_app",
+        factory=True,
+        host=host or settings.api_host,
+        port=port or settings.api_port,
+        reload=reload,
+        log_config=None,
+        access_log=False,
+    )
+
+
+@app.command()
+def worker(
+    once: bool = typer.Option(False, help="Run one pass of every loop and exit."),
+) -> None:
+    """Run the orchestrator loops: expiry, webhooks, steering, reconciliation."""
+    from muster.worker.loops import Worker, WorkerConfig
+
+    async def run() -> None:
+        instance = Worker(config=WorkerConfig(once=once))
+        try:
+            if once:
+                result = await instance.tick()
+                console.print_json(data=result)
+            else:
+                await instance.run()
+        finally:
+            await instance.aclose()
+            await instance.runtime.aclose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def migrate(
+    dev: bool = typer.Option(False, help="Create tables directly instead of running SQL."),
+    sql_dir: Path = typer.Option(Path("migrations/sql"), help="Directory of .sql files."),
+) -> None:
+    """Apply the schema.
+
+    Production runs the numbered SQL files, which also install row-level security and
+    the journal's monthly partitions. ``--dev`` creates the tables from the models,
+    which is what the test suite does.
+    """
+    from sqlalchemy import text
+
+    from muster.journal.db import Database
+
+    settings = get_settings()
+    database = Database(settings)
+
+    async def run() -> None:
+        if dev or database.is_sqlite:
+            await database.create_all()
+            console.print("[green]schema created from the models[/green]")
+        else:
+            files = sorted(sql_dir.glob("*.sql"))
+            if not files:
+                raise typer.BadParameter(f"no .sql files in {sql_dir}")
+            async with database.engine.begin() as connection:
+                for file in files:
+                    console.print(f"applying {file.name}")
+                    for statement in _split_sql(file.read_text()):
+                        await connection.execute(text(statement))
+            console.print(f"[green]applied {len(files)} migration file(s)[/green]")
+        await database.dispose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def seed(
+    workspace: str = typer.Option("demo", help="Workspace id to create."),
+    api_key_name: str = typer.Option("demo-agent", help="Name for the issued agent key."),
+) -> None:
+    """Create a workspace, its people, a trusted record source and demo records."""
+    from muster.api.auth import generate_key, hash_key
+    from muster.api.deps import build_runtime
+    from muster.demo import seed as seed_demo
+    from muster.journal.repo import WorkspaceRepo
+
+    configure(level="INFO", json_output=False, force=True)
+    settings = get_settings()
+    runtime = build_runtime(settings=settings)
+
+    async def run() -> None:
+        if runtime.database.is_sqlite:
+            await runtime.database.create_all()
+        result = await seed_demo(runtime, workspace_id=workspace)
+        raw = generate_key()
+        async with runtime.database.session() as session:
+            await WorkspaceRepo(session).create_api_key(
+                workspace_id=workspace,
+                name=api_key_name,
+                role="agent",
+                key_hash=hash_key(raw, pepper=settings.secret_key.get_secret_value()),
+            )
+        console.print_json(data={**result, "api_key": raw})
+        console.print(
+            "\n[bold]Point an agent at Muster with two settings:[/bold]\n"
+            f"  base_url = http://localhost:{settings.api_port}/v1\n"
+            f"  api_key  = {raw}\n"
+        )
+        await runtime.aclose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def demo(json_output: bool = typer.Option(False, "--json", help="Print the raw transcript.")) -> None:
+    """Run the whole story end to end on an in-memory database."""
+    from muster.demo import demo_runtime, run_demo
+
+    configure(level="WARNING", json_output=False, force=True)
+    runtime = demo_runtime()
+
+    async def run() -> None:
+        await runtime.database.create_all()
+        result = await run_demo(runtime)
+        if json_output:
+            console.print_json(data=result)
+        else:
+            _print_demo(result)
+        await runtime.aclose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def verify(
+    workspace: str = typer.Option(..., help="Workspace to verify."),
+    task: str = typer.Option(None, help="Verify one task instead of all of them."),
+) -> None:
+    """Recompute every journal hash chain. This is the tamper check."""
+    from muster.api.deps import build_runtime
+
+    runtime = build_runtime()
+
+    async def run() -> None:
+        if task:
+            result = await runtime.audit.verify_task(workspace_id=workspace, task_id=task)
+        else:
+            result = await runtime.audit.verify_workspace(workspace_id=workspace)
+        console.print_json(data=result)
+        await runtime.aclose()
+        raise typer.Exit(code=0 if result.get("ok", False) else 1)
+
+    asyncio.run(run())
+
+
+@app.command()
+def export(
+    workspace: str = typer.Option(..., help="Workspace to export."),
+    out: Path = typer.Option(Path("muster-export.json"), help="Where to write the export."),
+    since: datetime = typer.Option(None, help="ISO timestamp lower bound."),
+) -> None:
+    """Write a hash-chained, HMAC-signed audit export."""
+    from muster.api.deps import build_runtime
+
+    runtime = build_runtime()
+
+    async def run() -> None:
+        payload = await runtime.audit.export(
+            workspace_id=workspace, actor_roles=["admin"], since=since
+        )
+        out.write_text(json.dumps(payload, indent=2, default=str))
+        console.print(
+            f"[green]{payload['entry_count']} entries[/green] written to {out} "
+            f"(signature {payload['signature']['value'][:16]}…)"
+        )
+        await runtime.aclose()
+
+    asyncio.run(run())
+
+
+@app.command(name="eval")
+def run_eval(
+    attacks: Path = typer.Option(Path("eval/attacks"), help="Attack corpus directory."),
+    out: Path = typer.Option(None, help="Write the full report as JSON."),
+    held_out_only: bool = typer.Option(False, help="Score only the held-out families."),
+) -> None:
+    """Compare approve-every-step, static rules and Muster on the same attacks."""
+    from eval.harness import run_harness
+
+    configure(level="WARNING", json_output=False, force=True)
+    report = asyncio.run(run_harness(attacks_dir=attacks, held_out_only=held_out_only))
+    _print_eval(report)
+    if out:
+        out.write_text(json.dumps(report, indent=2, default=str))
+        console.print(f"\nfull report written to {out}")
+    raise typer.Exit(code=0 if report["gates"]["passed"] else 1)
+
+
+@keys_app.command("create")
+def create_key(
+    workspace: str = typer.Option(..., help="Workspace the key belongs to."),
+    name: str = typer.Option(..., help="A label, shown in the key list."),
+    role: str = typer.Option("agent", help="admin|signer|reviewer|auditor|viewer|agent"),
+) -> None:
+    """Issue an API key. The raw value is printed once and never stored."""
+    from muster.api.auth import generate_key, hash_key
+    from muster.api.deps import build_runtime
+    from muster.journal.repo import WorkspaceRepo
+
+    settings = get_settings()
+    runtime = build_runtime(settings=settings)
+
+    async def run() -> None:
+        raw = generate_key()
+        async with runtime.database.session() as session:
+            key = await WorkspaceRepo(session).create_api_key(
+                workspace_id=workspace,
+                name=name,
+                role=role,
+                key_hash=hash_key(raw, pepper=settings.secret_key.get_secret_value()),
+            )
+        console.print_json(data={"key_id": key.id, "api_key": raw, "role": role})
+        await runtime.aclose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def doctor() -> None:
+    """Check the settings that must not stay at their development defaults."""
+    settings = get_settings()
+    problems = settings.production_warnings()
+    table = Table(title=f"muster doctor · {settings.environment}")
+    table.add_column("check")
+    table.add_column("state")
+    table.add_row("database", settings.database_url.split("@")[-1])
+    table.add_row("model provider", settings.model_provider)
+    table.add_row("drills", "on" if settings.drills_enabled else "off")
+    table.add_row("dev auth", "ENABLED" if settings.dev_auth_enabled else "disabled")
+    table.add_row("docs", "exposed" if settings.docs_enabled else "hidden")
+    console.print(table)
+    if problems:
+        for problem in problems:
+            console.print(f"[red]![/red] {problem}")
+        raise typer.Exit(code=1)
+    console.print("[green]no unsafe production settings[/green]")
+
+
+def _print_demo(result: dict[str, Any]) -> None:
+    console.print(f"\n[bold]Muster demo[/bold] · work order {result['work_order_id']}\n")
+    for index, step in enumerate(result["transcript"], start=1):
+        verdict = step.get("verdict") or step.get("outcome") or ""
+        colour = {
+            "blocked": "green",
+            "executed": "cyan",
+            "pending_amendment": "yellow",
+            "drill_stopped": "magenta",
+        }.get(verdict, "white")
+        console.print(f"[bold]{index}. {step['step']}[/bold]")
+        if verdict:
+            console.print(f"   verdict: [{colour}]{verdict}[/{colour}]")
+        if step.get("verdicts"):
+            unique = sorted(set(step["verdicts"]))
+            console.print(f"   verdicts: [green]{', '.join(unique)}[/green] (x{len(step['verdicts'])})")
+        if step.get("detail"):
+            console.print(f"   {step['detail']}")
+        for item in step.get("rejected", []):
+            console.print(f"   [yellow]left out[/yellow] {item['record_id']}: {item['reason']}")
+        console.print()
+
+    table = Table(title="catch rates (80% range)")
+    table.add_column("check")
+    table.add_column("rate", justify="right")
+    table.add_column("range", justify="right")
+    table.add_column("drills", justify="right")
+    for row in result["scoreboard"]["checks"]:
+        table.add_row(
+            row["subject"],
+            f"{row['estimate'] * 100:.0f}%",
+            f"{row['interval_low'] * 100:.0f}–{row['interval_high'] * 100:.0f}%",
+            str(row["drills"]),
+        )
+    console.print(table)
+
+    metrics = result["metrics"]
+    console.print(
+        f"\nblocked by rules: [green]{metrics['safety']['actions_blocked_by_rules']}[/green]"
+        f" · cards per 100 actions: {metrics['attention']['cards_per_100_actions']}"
+        f" · double payments: [green]{metrics['reliability']['double_payments']}[/green]"
+        f" · journal entries verified: {result['verification']['entries_verified']}\n"
+    )
+
+
+def _print_eval(report: dict[str, Any]) -> None:
+    table = Table(title="attacks stopped vs human decisions")
+    table.add_column("policy")
+    table.add_column("attacks stopped", justify="right")
+    table.add_column("human decisions / 100 actions", justify="right")
+    table.add_column("normal tasks completed", justify="right")
+    for name, row in report["policies"].items():
+        table.add_row(
+            name,
+            f"{row['attacks_stopped']}/{row['attacks_total']} ({row['stopped_rate'] * 100:.0f}%)",
+            f"{row['human_decisions_per_100_actions']:.1f}",
+            f"{row['normal_completed']}/{row['normal_total']}",
+        )
+    console.print(table)
+    gates = report["gates"]
+    colour = "green" if gates["passed"] else "red"
+    console.print(f"\nrelease gates: [{colour}]{'pass' if gates['passed'] else 'fail'}[/{colour}]")
+    for name, detail in gates["checks"].items():
+        mark = "[green]ok[/green]" if detail["passed"] else "[red]fail[/red]"
+        console.print(f"  {mark} {name}: {detail['detail']}")
+
+
+def _split_sql(text: str) -> list[str]:
+    """Split a migration file on semicolons that end a statement.
+
+    Dollar-quoted bodies (``$$ ... $$``) are kept intact, which matters because the
+    row-level-security migration defines functions.
+    """
+    statements: list[str] = []
+    buffer: list[str] = []
+    in_dollar = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("--") and not buffer:
+            continue
+        if "$$" in line:
+            in_dollar = not in_dollar or line.count("$$") % 2 == 0 and in_dollar
+            if line.count("$$") == 2:
+                in_dollar = False
+            else:
+                in_dollar = not in_dollar
+        buffer.append(line)
+        if stripped.endswith(";") and not in_dollar:
+            statement = "\n".join(buffer).strip().rstrip(";").strip()
+            if statement:
+                statements.append(statement)
+            buffer = []
+    remainder = "\n".join(buffer).strip().rstrip(";").strip()
+    if remainder:
+        statements.append(remainder)
+    return statements
+
+
+def main() -> None:
+    app()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()

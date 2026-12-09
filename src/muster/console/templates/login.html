@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Muster{% endblock %}
+{% block body %}
+<h1>Sign in</h1>
+<p class="lead">The console sits behind your identity provider in a real deployment.</p>
+{% if oidc %}
+<div class="panel">
+  <p>Single sign-on is configured against <code>{{ issuer }}</code>.</p>
+  <a href="/console/oidc/start"><button class="primary">Continue with SSO</button></a>
+</div>
+{% endif %}
+{% if dev %}
+<div class="panel">
+  <h2 style="margin-top:0">Development sign-in</h2>
+  <p class="muted">Disabled when <code>MUSTER_ENVIRONMENT=production</code>.</p>
+  <form method="post" action="/console/login" class="inline">
+    <label>Workspace <input type="text" name="workspace_id" value="demo" required></label>
+    <label>Email <input type="email" name="email" value="ops@example.com" required></label>
+    <button class="primary" type="submit">Sign in</button>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

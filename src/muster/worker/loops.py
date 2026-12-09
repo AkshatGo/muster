@@ -1,0 +1,318 @@
+"""The worker loops."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import random
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+
+import httpx
+
+from muster.api.deps import Runtime, build_runtime
+from muster.core.canonical import canonical_json
+from muster.journal.chain import EntryType
+from muster.journal.repo import JournalRepo, TaskRepo, WebhookRepo, WorkspaceRepo
+from muster.logging import configure, get_logger
+from muster.plugs.recovery import _open_intents
+from muster.telemetry import CARDS_OPEN, WEBHOOK_DELIVERIES
+from muster.webhooks.emitter import (
+    EVENT_HEADER,
+    SIGNATURE_HEADER,
+    TIMESTAMP_HEADER,
+    sign_payload,
+)
+
+logger = get_logger(__name__)
+
+
+@dataclass(slots=True)
+class WorkerConfig:
+    expire_interval: float = 5.0
+    webhook_interval: float = 2.0
+    steering_interval: float = 300.0
+    reconcile_interval: float = 60.0
+    reconcile_after: timedelta = timedelta(minutes=2)
+    webhook_max_attempts: int = 8
+    webhook_timeout: float = 10.0
+    once: bool = False
+
+
+class Worker:
+    """Runs the loops until cancelled."""
+
+    def __init__(
+        self,
+        *,
+        runtime: Runtime | None = None,
+        config: WorkerConfig | None = None,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.runtime = runtime or build_runtime()
+        self.config = config or WorkerConfig()
+        self._client = client
+        self._stopping = asyncio.Event()
+
+    async def workspaces(self) -> list[str]:
+        async with self.runtime.database.read_session() as session:
+            rows = await WorkspaceRepo(session).list()
+        return [row.id for row in rows]
+
+    async def run(self) -> None:
+        configure(
+            level=self.runtime.settings.log_level, json_output=self.runtime.settings.log_json
+        )
+        logger.info("worker started", once=self.config.once)
+        if self.runtime.database.is_sqlite:
+            await self.runtime.database.create_all()
+        if self.config.once:
+            await self.tick()
+            return
+        tasks = [
+            asyncio.create_task(self._loop(self.expire_cards, self.config.expire_interval)),
+            asyncio.create_task(self._loop(self.deliver_webhooks, self.config.webhook_interval)),
+            asyncio.create_task(self._loop(self.recompute_steering, self.config.steering_interval)),
+            asyncio.create_task(self._loop(self.reconcile_open, self.config.reconcile_interval)),
+        ]
+        try:
+            await self._stopping.wait()
+        finally:
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            logger.info("worker stopped")
+
+    def stop(self) -> None:
+        self._stopping.set()
+
+    async def tick(self) -> dict[str, Any]:
+        """One pass of every loop. Used by tests and by ``muster worker --once``."""
+        return {
+            "expired": await self.expire_cards(),
+            "delivered": await self.deliver_webhooks(),
+            "steering": await self.recompute_steering(),
+            "reconciled": await self.reconcile_open(),
+        }
+
+    async def _loop(self, step: Any, interval: float) -> None:
+        while not self._stopping.is_set():
+            try:
+                await step()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - a loop must never die silently
+                logger.error("worker loop failed", step=step.__name__, error=str(exc)[:300])
+            try:
+                await asyncio.wait_for(self._stopping.wait(), timeout=interval)
+            except TimeoutError:
+                continue
+
+    async def expire_cards(self) -> int:
+        """Unanswered cards expire as rejections, and drill cards score as misses."""
+        total = 0
+        for workspace_id in await self.workspaces():
+            total += await self.runtime.review.expire_due(workspace_id=workspace_id)
+            pending = await self.runtime.review.queue(workspace_id=workspace_id, limit=500)
+            CARDS_OPEN.set(len([card for card in pending if not card.get("capped")]))
+        return total
+
+    async def recompute_steering(self) -> int:
+        changes = 0
+        for workspace_id in await self.workspaces():
+            applied = await self.runtime.scoreboard.steer(workspace_id=workspace_id)
+            changes += len([item for item in applied if item.get("changed")])
+        return changes
+
+    async def reconcile_open(self) -> int:
+        """Resolve intents whose outcome has been unknown for longer than the grace period.
+
+        This is what closes the "crashed after paying, before replying" window without a
+        person noticing: the downstream is asked about the key, and the journal is
+        completed from its answer.
+        """
+        resolved = 0
+        cutoff = self.runtime.clock.now() - self.config.reconcile_after
+        for workspace_id in await self.workspaces():
+            async with self.runtime.database.read_session(workspace_id) as session:
+                entries = await JournalRepo(session, workspace_id).export(limit=20_000)
+            by_task: dict[str, list[Any]] = {}
+            for entry in entries:
+                by_task.setdefault(entry.task_id, []).append(entry)
+            for task_id, rows in by_task.items():
+                open_entries = [
+                    entry
+                    for entry in _open_intents(sorted(rows, key=lambda row: row.seq))
+                    if entry.created_at
+                    and _aware(entry.created_at) <= cutoff
+                ]
+                if not open_entries:
+                    continue
+                report = await self.runtime.recovery.resume(
+                    workspace_id=workspace_id, task_id=task_id
+                )
+                resolved += report.committed_from_downstream + report.released
+                if report.needs_human:
+                    logger.warning(
+                        "reconciliation needs a person",
+                        task_id=task_id,
+                        count=report.needs_human,
+                    )
+        return resolved
+
+    async def deliver_webhooks(self) -> int:
+        """Deliver from the outbox with signatures, retries and recorded failures."""
+        delivered = 0
+        client = await self._http()
+        for workspace_id in await self.workspaces():
+            async with self.runtime.database.session(workspace_id) as session:
+                repo = WebhookRepo(session, workspace_id)
+                due = await repo.due(now=self.runtime.clock.now(), limit=50)
+                for delivery in due:
+                    endpoint = await repo.endpoint(delivery.endpoint_id)
+                    body = canonical_json(delivery.payload, allow_floats=True)
+                    timestamp = str(int(self.runtime.clock.now().timestamp()))
+                    signature = sign_payload(
+                        secret=endpoint.secret, timestamp=timestamp, body=body
+                    )
+                    attempts = delivery.attempts + 1
+                    try:
+                        response = await client.post(
+                            endpoint.url,
+                            content=body,
+                            headers={
+                                "content-type": "application/json",
+                                SIGNATURE_HEADER: signature,
+                                TIMESTAMP_HEADER: timestamp,
+                                EVENT_HEADER: delivery.event,
+                            },
+                            timeout=self.config.webhook_timeout,
+                        )
+                        ok = response.status_code < 300
+                        error = None if ok else f"HTTP {response.status_code}"
+                    except httpx.HTTPError as exc:
+                        ok = False
+                        error = str(exc)[:300]
+
+                    if ok:
+                        await repo.mark(
+                            delivery_id=delivery.id,
+                            status="DELIVERED",
+                            attempts=attempts,
+                            error=None,
+                        )
+                        WEBHOOK_DELIVERIES.labels("delivered").inc()
+                        delivered += 1
+                        continue
+
+                    if attempts >= self.config.webhook_max_attempts:
+                        await repo.mark(
+                            delivery_id=delivery.id,
+                            status="FAILED",
+                            attempts=attempts,
+                            error=error,
+                        )
+                        WEBHOOK_DELIVERIES.labels("failed").inc()
+                        logger.error(
+                            "webhook gave up", delivery_id=delivery.id, attempts=attempts
+                        )
+                        continue
+
+                    backoff = min(2**attempts, 600) * (0.5 + random.random())  # noqa: S311
+                    await repo.mark(
+                        delivery_id=delivery.id,
+                        status="RETRY",
+                        attempts=attempts,
+                        error=error,
+                        next_try=self.runtime.clock.now() + timedelta(seconds=backoff),
+                    )
+                    WEBHOOK_DELIVERIES.labels("retry").inc()
+        return delivered
+
+    async def plant_scheduled_drills(self, *, per_workspace: int = 1) -> int:
+        """Keep drills flowing even on a quiet day, so a check is never unmeasured."""
+        planted = 0
+        for workspace_id in await self.workspaces():
+            for _ in range(per_workspace):
+                result = await self.runtime.drills.maybe_plant(
+                    workspace_id=workspace_id, cards_seen=0
+                )
+                if result:
+                    planted += 1
+        return planted
+
+    async def close_expired_work_orders(self) -> int:
+        """Close work orders past their expiry so unused lines cannot be revived."""
+        closed = 0
+        now = self.runtime.clock.now()
+        for workspace_id in await self.workspaces():
+            for order in await self.runtime.work_orders.list(
+                workspace_id=workspace_id, status="SIGNED", limit=200
+            ):
+                expires = order.get("expires_at")
+                if expires and _parse(expires) <= now:
+                    await self.runtime.work_orders.close(
+                        workspace_id=workspace_id,
+                        work_order_id=order["id"],
+                        actor="muster:worker",
+                    )
+                    closed += 1
+        return closed
+
+    async def mark_stalled_tasks(self, *, after: timedelta = timedelta(hours=1)) -> int:
+        """Flag tasks that stopped making progress, for the stuck-work-order runbook."""
+        stalled = 0
+        cutoff = self.runtime.clock.now() - after
+        for workspace_id in await self.workspaces():
+            async with self.runtime.database.session(workspace_id) as session:
+                journal = JournalRepo(session, workspace_id)
+                tasks = TaskRepo(session, workspace_id)
+                entries = await journal.export(limit=5_000)
+                latest: dict[str, Any] = {}
+                for entry in entries:
+                    current = latest.get(entry.task_id)
+                    if current is None or entry.seq > current.seq:
+                        latest[entry.task_id] = entry
+                for task_id, entry in latest.items():
+                    if (
+                        entry.type == EntryType.INTENT.value
+                        and entry.created_at
+                        and _aware(entry.created_at) <= cutoff
+                    ):
+                        await tasks.set_status(task_id, "NEEDS_ATTENTION")
+                        stalled += 1
+        return stalled
+
+    async def _http(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient()
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+
+def _aware(value: Any) -> Any:
+    from datetime import timezone
+
+    return value if getattr(value, "tzinfo", None) else value.replace(tzinfo=timezone.utc)
+
+
+def _parse(value: str) -> Any:
+    from datetime import datetime
+
+    return _aware(datetime.fromisoformat(value))
+
+
+async def main() -> None:  # pragma: no cover - process entry point
+    worker = Worker()
+    try:
+        await worker.run()
+    finally:
+        await worker.aclose()
+        await worker.runtime.aclose()

@@ -1,0 +1,181 @@
+"""The application: one process serving the data plane and the control plane.
+
+Deployments split them -- the data plane can run in a customer's own cloud while the
+control plane stays with Muster -- and ``MUSTER_CONSOLE_ENABLED`` plus network policy
+decide which surfaces a given process exposes.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse
+
+from muster.api.auth import Authenticator
+from muster.api.deps import Runtime, build_runtime
+from muster.config import Settings, get_settings
+from muster.errors import MusterError
+from muster.logging import bind, clear, configure, get_logger
+from muster.telemetry import (
+    REQUEST_LATENCY,
+    REQUESTS,
+    instrument_app,
+    render_metrics,
+)
+
+logger = get_logger(__name__)
+
+REQUEST_ID_HEADER = "x-request-id"
+
+
+def create_app(
+    *, settings: Settings | None = None, runtime: Runtime | None = None
+) -> FastAPI:
+    settings = settings or get_settings()
+    configure(level=settings.log_level, json_output=settings.log_json)
+
+    for problem in settings.production_warnings():
+        logger.error("unsafe production setting", problem=problem)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        built = runtime or build_runtime(settings=settings)
+        app.state.runtime = built
+        app.state.authenticator = Authenticator(database=built.database, settings=settings)
+        if built.database.is_sqlite:
+            # SQLite is the development and test path; production applies the SQL
+            # migrations, which also install row-level security and partitions.
+            await built.database.create_all()
+        logger.info(
+            "muster started",
+            environment=settings.environment,
+            console=settings.console_enabled,
+            provider=settings.model_provider,
+            tools=built.registry.names(),
+        )
+        try:
+            yield
+        finally:
+            if runtime is None:
+                await built.aclose()
+
+    app = FastAPI(
+        title="Muster",
+        version="0.1.0",
+        summary="Sign the plan once, enforce it line by line, prove the gates work.",
+        docs_url="/docs" if settings.docs_enabled else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if settings.docs_enabled else None,
+        lifespan=lifespan,
+    )
+
+    if settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+    @app.middleware("http")
+    async def observe(request: Request, call_next: Any) -> Any:
+        request_id = request.headers.get(REQUEST_ID_HEADER) or f"req_{int(time.time() * 1e6):x}"
+        request.state.request_id = request_id
+        started = time.perf_counter()
+        bind(request_id=request_id, path=request.url.path, method=request.method)
+        try:
+            response = await call_next(request)
+        except MusterError as exc:  # pragma: no cover - handled by the exception handler
+            clear()
+            raise exc
+        finally:
+            elapsed = time.perf_counter() - started
+            REQUEST_LATENCY.labels(request.method, _route_of(request)).observe(elapsed)
+        REQUESTS.labels(request.method, _route_of(request), str(response.status_code)).inc()
+        response.headers[REQUEST_ID_HEADER] = request_id
+        response.headers["x-muster-decision-ms"] = f"{elapsed * 1000:.1f}"
+        clear()
+        return response
+
+    @app.exception_handler(MusterError)
+    async def muster_error_handler(request: Request, exc: MusterError) -> JSONResponse:
+        # Blocks are expected traffic, not incidents: log them at info, not error.
+        logger.info(
+            "refused",
+            code=exc.code,
+            message=exc.message,
+            path=request.url.path,
+            details=exc.details,
+        )
+        return JSONResponse(status_code=exc.http_status, content=exc.to_dict())
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, Any]:
+        return {"status": "ok", "version": app.version}
+
+    @app.get("/readyz", include_in_schema=False)
+    async def readyz(request: Request) -> JSONResponse:
+        """Readiness means the journal is writable. If it is not, Muster fails closed."""
+        built: Runtime = request.app.state.runtime
+        try:
+            async with built.database.read_session() as session:
+                from sqlalchemy import text
+
+                await session.execute(text("SELECT 1"))
+        except Exception as exc:  # noqa: BLE001 - readiness must report, not raise
+            return JSONResponse(
+                status_code=503, content={"status": "not ready", "reason": str(exc)[:200]}
+            )
+        return JSONResponse(content={"status": "ready"})
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics(request: Request) -> PlainTextResponse:
+        if not request.app.state.runtime.settings.metrics_enabled:
+            return PlainTextResponse("metrics are disabled\n", status_code=404)
+        body, content_type = render_metrics()
+        return PlainTextResponse(body, media_type=content_type)
+
+    from muster.api.routes import (
+        actions,
+        amendments,
+        audit,
+        drills,
+        mcp,
+        model,
+        steering,
+        tasks,
+        webhooks,
+        workorders,
+        workspaces,
+    )
+
+    app.include_router(model.router)
+    app.include_router(actions.router)
+    app.include_router(mcp.router)
+    app.include_router(workorders.router)
+    app.include_router(amendments.router)
+    app.include_router(drills.router)
+    app.include_router(tasks.router)
+    app.include_router(audit.router)
+    app.include_router(steering.router)
+    app.include_router(webhooks.router)
+    app.include_router(workspaces.router)
+
+    if settings.console_enabled:
+        from muster.console.routes import router as console_router
+
+        app.include_router(console_router)
+
+    instrument_app(app, settings)
+    return app
+
+
+def _route_of(request: Request) -> str:
+    route = request.scope.get("route")
+    return getattr(route, "path", request.url.path)

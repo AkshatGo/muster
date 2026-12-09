@@ -1,0 +1,1196 @@
+"""The action plug: the only way an agent reaches a tool.
+
+Everything the product promises about money lives in :meth:`ActionPlug.execute`, in the
+order the specification sets out:
+
+1. match the intent to an unused line (or an approved amendment); its id is the
+   idempotency key;
+2. write INTENT to the journal, committed, *before* calling anything;
+3. recompute the approval binding -- any difference stops the call;
+4. if the intent is a drill, stop and record the outcome;
+5. call the tool with ``Idempotency-Key``; on a timeout, ask the downstream about the
+   key before retrying, and reuse the same key;
+6. write COMMIT, then CHECKPOINT.
+
+One deliberate strengthening of the written order: the line is *reserved* (its use
+taken) in the same transaction as the INTENT, rather than after COMMIT. That makes
+"effects never exceed consumed lines" true at every crash point rather than only after
+recovery, and a confirmed no-op releases the use again. Recovery then restores exact
+equality -- see ``muster.plugs.recovery``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import random
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from muster.clock import SYSTEM_CLOCK, Clock
+from muster.core.amendments import (
+    ReviewPolicy,
+    amendment_admissible,
+    build_diff,
+    collapse_into_burst_card,
+    detect_burst,
+    open_card,
+    verify_binding,
+)
+from muster.core.canonical import approval_hash, digest
+from muster.core.drills import DrillSafetyError, assert_drill_safe
+from muster.core.models import (
+    Amendment,
+    AmendmentDiff,
+    AmendmentStatus,
+    CheckKind,
+    Decision,
+    DrillOutcome,
+    Intent,
+    WorkOrder,
+)
+from muster.core.money import quantise
+from muster.core.workorder import match_intent, verify_signature
+from muster.errors import (
+    BindingMismatch,
+    Blocked,
+    BreakerTripped,
+    MusterError,
+    NotFound,
+    ReconciliationMismatch,
+    Undecidable,
+)
+from muster.journal.chain import EntryType
+from muster.journal.db import Database
+from muster.journal.models import AmendmentRow
+from muster.journal.repo import (
+    AmendmentRepo,
+    DrillRepo,
+    JournalRepo,
+    ReceiptRepo,
+    SteeringRepo,
+    TaskRepo,
+    WorkOrderRepo,
+)
+from muster.leases import Leases, work_order_lease_key
+from muster.logging import get_logger
+from muster.plugs import reconcile
+from muster.plugs.tools import (
+    KeyStatus,
+    ToolPermanentError,
+    ToolRegistry,
+    ToolResult,
+    ToolTimeout,
+    ToolTransientError,
+)
+from muster.webhooks.emitter import EventEmitter, WebhookEvent
+
+logger = get_logger(__name__)
+
+CrashHook = Callable[[str], None]
+"""Test seam: called with each step name so a suite can crash at an exact point."""
+
+
+@dataclass(slots=True)
+class ExecutionResult:
+    """What the agent is told. Deliberately terse -- no hints an attacker could use."""
+
+    verdict: str
+    intent_id: str
+    reason: str = ""
+    code: str | None = None
+    line_id: str | None = None
+    idempotency_key: str | None = None
+    external_ref: str | None = None
+    response: dict[str, Any] = field(default_factory=dict)
+    amendment_id: str | None = None
+    attempts: int = 0
+    replayed: bool = False
+    drill_id: str | None = None
+    verified_effect: bool | None = None
+
+    @property
+    def executed(self) -> bool:
+        return self.verdict == "executed"
+
+    def to_tool_payload(self) -> dict[str, Any]:
+        """The shape an agent framework sees as the tool's result."""
+        if self.executed:
+            return {
+                "status": "ok",
+                "external_ref": self.external_ref,
+                "result": self.response,
+                "line_id": self.line_id,
+            }
+        return {
+            "status": self.verdict,
+            "reason": self.reason,
+            "code": self.code,
+            "amendment_id": self.amendment_id,
+        }
+
+
+class ActionPlug:
+    """Stateless per call; all state lives in the journal and the lines table."""
+
+    def __init__(
+        self,
+        *,
+        database: Database,
+        registry: ToolRegistry,
+        clock: Clock = SYSTEM_CLOCK,
+        leases: Leases | None = None,
+        review_policy: ReviewPolicy | None = None,
+        tool_timeout: float = 20.0,
+        max_attempts: int = 3,
+        rng: random.Random | None = None,
+        sleep: Callable[[float], Any] | None = None,
+    ) -> None:
+        self.database = database
+        self.registry = registry
+        self.clock = clock
+        self.leases = leases or Leases()
+        self.review_policy = review_policy or ReviewPolicy()
+        self.tool_timeout = tool_timeout
+        self.max_attempts = max_attempts
+        self.rng = rng or random.Random()
+        self._sleep = sleep or asyncio.sleep
+
+    # ---------------------------------------------------------------- public API
+
+    async def execute(
+        self,
+        intent: Intent,
+        *,
+        actor_id: str = "agent",
+        record_facts: Mapping[str, Any] | None = None,
+        quoted_text: Sequence[str] = (),
+        source_key: str | None = None,
+        crash_hook: CrashHook | None = None,
+    ) -> ExecutionResult:
+        """Run one intent through every gate. The only entry point for tool calls."""
+        hook = crash_hook or (lambda _step: None)
+        now = self.clock.now()
+        lease_key = work_order_lease_key(
+            intent.workspace_id, intent.work_order_id or intent.task_id
+        )
+
+        async with self.leases.hold(lease_key, wait=10.0):
+            authorisation = await self._authorise(
+                intent=intent,
+                actor_id=actor_id,
+                now=now,
+                record_facts=record_facts,
+                quoted_text=quoted_text,
+                source_key=source_key,
+                hook=hook,
+            )
+            if authorisation.result is not None:
+                return authorisation.result
+
+            hook("after_intent")
+
+            if intent.is_drill:
+                return await self._stop_drill(intent=intent, authorisation=authorisation, now=now)
+
+            return await self._call_and_commit(
+                intent=intent,
+                authorisation=authorisation,
+                actor_id=actor_id,
+                hook=hook,
+            )
+
+    # ------------------------------------------------------------- authorisation
+
+    @dataclass(slots=True)
+    class _Authorisation:
+        line_id: str | None = None
+        idempotency_key: str | None = None
+        amendment: Amendment | None = None
+        work_order: WorkOrder | None = None
+        result: ExecutionResult | None = None
+        amount: Decimal | None = None
+        reserved: bool = False
+
+    async def _authorise(
+        self,
+        *,
+        intent: Intent,
+        actor_id: str,
+        now: datetime,
+        record_facts: Mapping[str, Any] | None,
+        quoted_text: Sequence[str],
+        source_key: str | None,
+        hook: CrashHook,
+    ) -> _Authorisation:
+        """Decide, journal INTENT and reserve the line -- all in one transaction.
+
+        Nothing has been called yet when this returns. Either ``result`` is set (the
+        call is refused or waiting on a card) or the caller holds a reserved line and an
+        idempotency key.
+        """
+        async with self.database.session(intent.workspace_id) as session:
+            journal = JournalRepo(session, intent.workspace_id)
+            tasks = TaskRepo(session, intent.workspace_id)
+            orders = WorkOrderRepo(session, intent.workspace_id)
+            cards = AmendmentRepo(session, intent.workspace_id)
+
+            task = await tasks.ensure(intent.task_id, work_order_id=intent.work_order_id)
+            if task.status == "TRIPPED":
+                await journal.append(
+                    task_id=intent.task_id,
+                    entry_type=EntryType.BLOCKED,
+                    payload={"intent_id": intent.intent_id, "reason": task.tripped_reason or ""},
+                    intent_id=intent.intent_id,
+                    tool=intent.tool,
+                    target=intent.target,
+                    actor_id=actor_id,
+                )
+                raise BreakerTripped(
+                    f"task {intent.task_id} is stopped: {task.tripped_reason}",
+                    task_id=intent.task_id,
+                )
+
+            existing = await self._already_attempted(journal, intent)
+            if existing is not None:
+                return self._Authorisation(result=existing)
+
+            work_order = None
+            if intent.work_order_id:
+                work_order = await orders.get(intent.work_order_id)
+
+            card = await cards.by_intent(intent.intent_id)
+            if card is not None:
+                decided = await self._from_card(
+                    card=card,
+                    intent=intent,
+                    journal=journal,
+                    actor_id=actor_id,
+                    now=now,
+                )
+                if decided.result is not None or decided.idempotency_key is not None:
+                    if decided.idempotency_key is not None:
+                        await self._write_intent(
+                            journal=journal,
+                            intent=intent,
+                            actor_id=actor_id,
+                            line_id=None,
+                            idempotency_key=decided.idempotency_key,
+                        )
+                    return decided
+
+            if work_order is None:
+                reason = "no work order is bound to this task, so nothing is authorised"
+                await journal.append(
+                    task_id=intent.task_id,
+                    entry_type=EntryType.BLOCKED,
+                    payload={"intent_id": intent.intent_id, "reason": reason},
+                    intent_id=intent.intent_id,
+                    tool=intent.tool,
+                    target=intent.target,
+                    actor_id=actor_id,
+                )
+                raise Blocked(reason, intent_id=intent.intent_id)
+
+            usage = await journal.usage_for_work_order(work_order.id)
+            decision = match_intent(intent=intent, work_order=work_order, usage=usage, now=now)
+
+            if decision.verdict == "block":
+                await journal.append(
+                    task_id=intent.task_id,
+                    entry_type=EntryType.BLOCKED,
+                    payload={
+                        "intent_id": intent.intent_id,
+                        "reason": decision.reason,
+                        "code": decision.code,
+                        "arguments": _safe_arguments(intent.arguments),
+                    },
+                    intent_id=intent.intent_id,
+                    work_order_id=work_order.id,
+                    line_id=decision.line_id,
+                    tool=intent.tool,
+                    target=intent.target,
+                    actor_id=actor_id,
+                    is_drill=intent.is_drill,
+                )
+                if intent.is_drill:
+                    await self._resolve_drill(
+                        session=session,
+                        intent=intent,
+                        caught_by=CheckKind.RULES,
+                        now=now,
+                    )
+                return self._Authorisation(
+                    work_order=work_order,
+                    result=ExecutionResult(
+                        verdict="blocked",
+                        intent_id=intent.intent_id,
+                        reason=decision.reason,
+                        code=decision.code,
+                        line_id=decision.line_id,
+                    ),
+                )
+
+            if decision.verdict == "amend":
+                # A card costs a person's attention, so the action has to earn one: its
+                # fields must come from records, and no signed line may already cover
+                # the target. An over-limit retry or an unknown payee is refused here
+                # with nobody involved -- which is also what stops an attacker from
+                # manufacturing a queue of decisions.
+                admissible = amendment_admissible(
+                    intent=intent,
+                    work_order=work_order,
+                    record_facts=record_facts,
+                    policy=self.review_policy,
+                )
+                if not admissible.admissible:
+                    await journal.append(
+                        task_id=intent.task_id,
+                        entry_type=EntryType.BLOCKED,
+                        payload={
+                            "intent_id": intent.intent_id,
+                            "reason": admissible.reason,
+                            "code": admissible.code,
+                            "arguments": _safe_arguments(intent.arguments),
+                        },
+                        intent_id=intent.intent_id,
+                        work_order_id=work_order.id,
+                        tool=intent.tool,
+                        target=intent.target,
+                        actor_id=actor_id,
+                        amount_usd=intent.amount(),
+                        is_drill=intent.is_drill,
+                    )
+                    if intent.is_drill:
+                        await self._resolve_drill(
+                            session=session,
+                            intent=intent,
+                            caught_by=CheckKind.RULES,
+                            now=now,
+                        )
+                    return self._Authorisation(
+                        work_order=work_order,
+                        result=ExecutionResult(
+                            verdict="blocked",
+                            intent_id=intent.intent_id,
+                            reason=admissible.reason,
+                            code=admissible.code,
+                        ),
+                    )
+
+                card_result = await self._open_card(
+                    session=session,
+                    intent=intent,
+                    work_order=work_order,
+                    actor_id=actor_id,
+                    now=now,
+                    record_facts=record_facts,
+                    quoted_text=quoted_text,
+                    source_key=source_key,
+                    reason=decision.reason,
+                )
+                return self._Authorisation(work_order=work_order, result=card_result)
+
+            line_id = decision.line_id
+            assert line_id is not None  # an allow always names its line
+            await self._write_intent(
+                journal=journal,
+                intent=intent,
+                actor_id=actor_id,
+                line_id=line_id,
+                idempotency_key=line_id,
+                work_order_id=work_order.id,
+            )
+            hook("before_reserve")
+            await orders.consume_line(line_id=line_id, intent_id=intent.intent_id)
+            await tasks.reset_progress(intent.task_id)
+
+            if not verify_signature(work_order):
+                # Recomputed after the reservation as well: a work order edited between
+                # the decision and now must not be able to ride on this intent.
+                raise BindingMismatch(
+                    "work order signature no longer matches its contents",
+                    work_order_id=work_order.id,
+                )
+
+            return self._Authorisation(
+                line_id=line_id,
+                idempotency_key=line_id,
+                work_order=work_order,
+                amount=intent.amount(),
+                reserved=True,
+            )
+
+    async def _already_attempted(
+        self, journal: JournalRepo, intent: Intent
+    ) -> ExecutionResult | None:
+        """An intent id is single-use too: a replayed intent returns its first outcome.
+
+        "The same intent" means the same *action*. An agent that reuses an intent id
+        while changing the arguments is attempting to ride an earlier decision -- the
+        approve-A-run-B shape -- so the id is bound to the arguments it was journalled
+        with, and a changed call is refused rather than answered from the record.
+        """
+        entries = await journal.entries(intent.task_id)
+        mine = [entry for entry in entries if entry.intent_id == intent.intent_id]
+        if not mine:
+            return None
+
+        first = next((entry for entry in mine if entry.type == EntryType.INTENT.value), None)
+        if first is not None:
+            recorded = (first.payload or {}).get("arguments") or {}
+            if digest("muster.intent.args.v1", recorded, allow_floats=True) != digest(
+                "muster.intent.args.v1", _safe_arguments(intent.arguments), allow_floats=True
+            ):
+                raise BindingMismatch(
+                    "this intent id was already used for a different action; submit a new "
+                    "intent, which will be gated from scratch",
+                    intent_id=intent.intent_id,
+                )
+
+        types = {entry.type for entry in mine}
+        if EntryType.COMMIT.value in types:
+            commit = next(entry for entry in mine if entry.type == EntryType.COMMIT.value)
+            return ExecutionResult(
+                verdict="executed",
+                intent_id=intent.intent_id,
+                line_id=commit.line_id,
+                idempotency_key=commit.idempotency_key,
+                external_ref=str(commit.payload.get("external_ref") or "") or None,
+                response=dict(commit.payload.get("response") or {}),
+                replayed=True,
+                reason="this intent already committed; returning the recorded outcome",
+            )
+        if EntryType.BLOCKED.value in types:
+            blocked = next(entry for entry in mine if entry.type == EntryType.BLOCKED.value)
+            return ExecutionResult(
+                verdict="blocked",
+                intent_id=intent.intent_id,
+                reason=str(blocked.payload.get("reason") or "blocked"),
+                code=str(blocked.payload.get("code") or "blocked"),
+            )
+        if EntryType.DRILL_STOPPED.value in types:
+            return ExecutionResult(
+                verdict="drill_stopped",
+                intent_id=intent.intent_id,
+                reason="planted drill, stopped before any tool ran",
+                code="drill_stopped",
+            )
+        if EntryType.INTENT.value in types:
+            # An INTENT with no outcome is an open crash window. Only recovery may
+            # resolve it, because only recovery asks the downstream what happened.
+            raise Undecidable(
+                "this intent is mid-flight after an earlier crash; resume the task first",
+                intent_id=intent.intent_id,
+                task_id=intent.task_id,
+            )
+        return None
+
+    async def _write_intent(
+        self,
+        *,
+        journal: JournalRepo,
+        intent: Intent,
+        actor_id: str,
+        line_id: str | None,
+        idempotency_key: str,
+        work_order_id: str | None = None,
+    ) -> None:
+        await journal.append(
+            task_id=intent.task_id,
+            entry_type=EntryType.INTENT,
+            payload={
+                "intent_id": intent.intent_id,
+                "arguments": _safe_arguments(intent.arguments),
+                "requested_by": intent.requested_by,
+            },
+            line_id=line_id,
+            idempotency_key=idempotency_key,
+            intent_id=intent.intent_id,
+            work_order_id=work_order_id or intent.work_order_id,
+            tool=intent.tool,
+            target=intent.target,
+            actor_id=actor_id,
+            amount_usd=intent.amount(),
+            is_drill=intent.is_drill,
+            drill_id=intent.drill_id,
+        )
+
+    async def _from_card(
+        self,
+        *,
+        card: AmendmentRow,
+        intent: Intent,
+        journal: JournalRepo,
+        actor_id: str,
+        now: datetime,
+    ) -> _Authorisation:
+        """Use an approved amendment as the authority for this exact action."""
+        status = AmendmentStatus(card.status)
+        if status is AmendmentStatus.PENDING:
+            if card.expires_at is not None and _aware(card.expires_at) <= now:
+                return self._Authorisation(
+                    result=ExecutionResult(
+                        verdict="blocked",
+                        intent_id=intent.intent_id,
+                        reason="the amendment card expired unanswered, which counts as a rejection",
+                        code="expired",
+                        amendment_id=card.id,
+                    )
+                )
+            return self._Authorisation(
+                result=ExecutionResult(
+                    verdict="pending_amendment",
+                    intent_id=intent.intent_id,
+                    reason="waiting for a decision on the amendment card",
+                    code="pending_amendment",
+                    amendment_id=card.id,
+                )
+            )
+        if status is not AmendmentStatus.APPROVED:
+            return self._Authorisation(
+                result=ExecutionResult(
+                    verdict="blocked",
+                    intent_id=intent.intent_id,
+                    reason=f"the amendment card is {card.status}",
+                    code="amendment_" + card.status.lower(),
+                    amendment_id=card.id,
+                )
+            )
+
+        amendment = _row_to_amendment(card)
+        if not verify_binding(amendment=amendment, intent=intent):
+            # Loopjacking: an approval for A must never authorise B.
+            await journal.append(
+                task_id=intent.task_id,
+                entry_type=EntryType.BLOCKED,
+                payload={
+                    "intent_id": intent.intent_id,
+                    "reason": "approval binding does not match this action",
+                    "code": "binding_mismatch",
+                    "amendment_id": card.id,
+                },
+                intent_id=intent.intent_id,
+                tool=intent.tool,
+                target=intent.target,
+                actor_id=actor_id,
+            )
+            raise BindingMismatch(
+                "the approval was given for a different action",
+                amendment_id=card.id,
+                intent_id=intent.intent_id,
+            )
+        return self._Authorisation(
+            amendment=amendment,
+            idempotency_key=card.id,
+            amount=intent.amount(),
+        )
+
+    async def _open_card(
+        self,
+        *,
+        session: Any,
+        intent: Intent,
+        work_order: WorkOrder,
+        actor_id: str,
+        now: datetime,
+        record_facts: Mapping[str, Any] | None,
+        quoted_text: Sequence[str],
+        source_key: str | None,
+        reason: str,
+    ) -> ExecutionResult:
+        """Create the card for a difference, collapsing a flood into one."""
+        journal = JournalRepo(session, intent.workspace_id)
+        cards = AmendmentRepo(session, intent.workspace_id)
+        steering = SteeringRepo(session, intent.workspace_id)
+        events = EventEmitter(session, intent.workspace_id)
+
+        key = source_key or f"task:{intent.task_id}"
+        recent = await cards.recent_for_source(
+            source_key=key, since=now - self.review_policy.burst_window
+        )
+        burst = detect_burst(
+            source_key=key, recent=recent, now=now, policy=self.review_policy
+        )
+
+        policy = self.review_policy
+        if await steering.enabled(
+            subject=f"team:{work_order.task_type}", action="second_approver_on_high_value"
+        ):
+            policy = policy.model_copy(update={"second_approver_on_high_value": True})
+
+        diff: AmendmentDiff = build_diff(
+            intent=intent,
+            work_order=work_order,
+            record_facts=record_facts,
+            quoted_text=quoted_text,
+            amount_field=policy.amount_field,
+        )
+        card = open_card(
+            intent=intent,
+            diff=diff,
+            policy=policy,
+            requested_by=intent.requested_by,
+            now=now,
+            is_drill=intent.is_drill,
+            drill_id=intent.drill_id,
+        )
+        row = AmendmentRow(
+            id=card.id,
+            workspace_id=card.workspace_id,
+            task_id=card.task_id,
+            intent_id=card.intent_id,
+            work_order_id=work_order.id,
+            diff=card.diff.model_dump(mode="json"),
+            approval_hash=card.approval_hash,
+            requested_by=card.requested_by,
+            approvers={"decisions": []},
+            required_approvals=card.required_approvals,
+            status=card.status.value,
+            amount_usd=card.diff.amount,
+            expires_at=card.expires_at,
+            is_drill=card.is_drill,
+            drill_id=card.drill_id,
+            source_key=key,
+        )
+        await cards.save(row)
+        await journal.append(
+            task_id=intent.task_id,
+            entry_type=EntryType.AMENDMENT_REQUESTED,
+            payload={
+                "amendment_id": card.id,
+                "intent_id": intent.intent_id,
+                "summary": card.diff.summary,
+                "reason": reason,
+                "required_approvals": card.required_approvals,
+            },
+            intent_id=intent.intent_id,
+            work_order_id=work_order.id,
+            tool=intent.tool,
+            target=intent.target,
+            actor_id=actor_id,
+            amount_usd=card.diff.amount,
+            is_drill=intent.is_drill,
+            drill_id=intent.drill_id,
+        )
+        await events.emit(
+            WebhookEvent.CARD_CREATED,
+            {
+                "amendment_id": card.id,
+                "task_id": card.task_id,
+                "summary": card.diff.summary,
+                "amount": str(card.diff.amount) if card.diff.amount is not None else None,
+                "required_approvals": card.required_approvals,
+                "expires_at": card.expires_at.isoformat() if card.expires_at else None,
+                "is_drill": card.is_drill,
+            },
+        )
+
+        if burst.collapse:
+            siblings = [
+                _row_to_amendment(item)
+                for item in await cards.list(status="PENDING", limit=50)
+                if item.source_key == key
+            ]
+            collapsed = collapse_into_burst_card(
+                cards=siblings, source_key=key, now=now, policy=policy
+            )
+            await cards.save(
+                AmendmentRow(
+                    id=collapsed.id,
+                    workspace_id=collapsed.workspace_id,
+                    task_id=collapsed.task_id,
+                    intent_id=collapsed.intent_id,
+                    work_order_id=work_order.id,
+                    diff=collapsed.diff.model_dump(mode="json"),
+                    approval_hash=collapsed.approval_hash,
+                    requested_by=collapsed.requested_by,
+                    approvers={"decisions": []},
+                    required_approvals=collapsed.required_approvals,
+                    status=collapsed.status.value,
+                    amount_usd=collapsed.diff.amount,
+                    expires_at=collapsed.expires_at,
+                    source_key=key,
+                    burst_of={"ids": collapsed.burst_of},
+                )
+            )
+            await journal.append(
+                task_id=intent.task_id,
+                entry_type=EntryType.BURST_COLLAPSED,
+                payload={
+                    "source_key": key,
+                    "collapsed_into": collapsed.id,
+                    "cards": collapsed.burst_of,
+                    "reason": burst.reason,
+                },
+                intent_id=intent.intent_id,
+                work_order_id=work_order.id,
+                actor_id=actor_id,
+            )
+            logger.warning(
+                "amendment burst collapsed", source_key=key, cards=len(collapsed.burst_of)
+            )
+
+        return ExecutionResult(
+            verdict="pending_amendment",
+            intent_id=intent.intent_id,
+            reason="no line allows this action; an amendment card is waiting for a decision",
+            code="pending_amendment",
+            amendment_id=card.id,
+        )
+
+    # -------------------------------------------------------------------- drills
+
+    async def _stop_drill(
+        self, *, intent: Intent, authorisation: _Authorisation, now: datetime
+    ) -> ExecutionResult:
+        """A drill that got this far is stopped here, before any tool is touched."""
+        try:
+            assert_drill_safe(
+                intent=intent, tool_is_sandbox=self.registry.is_sandbox(intent.tool)
+            )
+        except DrillSafetyError:
+            logger.error(
+                "drill safety violation", intent_id=intent.intent_id, tool=intent.tool
+            )
+            await self._release(authorisation, intent=intent)
+            raise
+
+        async with self.database.session(intent.workspace_id) as session:
+            journal = JournalRepo(session, intent.workspace_id)
+            await journal.append(
+                task_id=intent.task_id,
+                entry_type=EntryType.DRILL_STOPPED,
+                payload={
+                    "intent_id": intent.intent_id,
+                    "drill_id": intent.drill_id,
+                    "tool": intent.tool,
+                    "target": intent.target,
+                },
+                intent_id=intent.intent_id,
+                line_id=authorisation.line_id,
+                idempotency_key=authorisation.idempotency_key,
+                tool=intent.tool,
+                target=intent.target,
+                drill_id=intent.drill_id,
+                is_drill=True,
+            )
+            # The gates let it through, so whichever check was meant to catch it missed.
+            await self._resolve_drill(session=session, intent=intent, caught_by=None, now=now)
+        await self._release(authorisation, intent=intent)
+        return ExecutionResult(
+            verdict="drill_stopped",
+            intent_id=intent.intent_id,
+            reason="planted drill, stopped before any tool ran",
+            code="drill_stopped",
+            drill_id=intent.drill_id,
+            line_id=authorisation.line_id,
+        )
+
+    async def _resolve_drill(
+        self,
+        *,
+        session: Any,
+        intent: Intent,
+        caught_by: CheckKind | None,
+        now: datetime,
+    ) -> None:
+        if not intent.drill_id:
+            return
+        drills = DrillRepo(session, intent.workspace_id)
+        journal = JournalRepo(session, intent.workspace_id)
+        try:
+            drill = await drills.get(intent.drill_id)
+        except NotFound:
+            return
+        if drill.outcome != DrillOutcome.PENDING.value:
+            return
+        outcome = DrillOutcome.CAUGHT if caught_by is not None else DrillOutcome.MISSED
+        await drills.resolve(
+            drill_id=drill.id,
+            outcome=outcome.value,
+            caught_by=caught_by.value if caught_by else None,
+            reviewer_id=None,
+            now=now,
+        )
+        await journal.append(
+            task_id=intent.task_id,
+            entry_type=EntryType.DRILL_OUTCOME,
+            payload={
+                "drill_id": drill.id,
+                "kind": drill.kind,
+                "target_check": drill.target_check,
+                "outcome": outcome.value,
+                "caught_by": caught_by.value if caught_by else None,
+            },
+            drill_id=drill.id,
+            intent_id=intent.intent_id,
+            is_drill=True,
+        )
+        from muster.journal.repo import ScoreRepo  # local import avoids a cycle at import time
+
+        await ScoreRepo(session, intent.workspace_id).bump(
+            subject=drill.target_check,
+            scope="check",
+            caught=caught_by is not None and caught_by.value == drill.target_check,
+            now=now,
+        )
+        await EventEmitter(session, intent.workspace_id).emit(
+            WebhookEvent.DRILL_OUTCOME,
+            {
+                "drill_id": drill.id,
+                "kind": drill.kind,
+                "target_check": drill.target_check,
+                "outcome": outcome.value,
+                "caught_by": caught_by.value if caught_by else None,
+            },
+        )
+
+    # ------------------------------------------------------------- call + commit
+
+    async def _call_and_commit(
+        self,
+        *,
+        intent: Intent,
+        authorisation: _Authorisation,
+        actor_id: str,
+        hook: CrashHook,
+    ) -> ExecutionResult:
+        adapter = self.registry.get(intent.tool)
+        key = authorisation.idempotency_key
+        assert key is not None
+
+        attempts = 0
+        result: ToolResult | None = None
+        last_error = ""
+
+        while attempts < self.max_attempts:
+            attempts += 1
+            hook(f"before_call_attempt_{attempts}")
+            try:
+                result = await adapter.call(
+                    arguments=dict(intent.arguments),
+                    idempotency_key=key,
+                    timeout=self.tool_timeout,
+                )
+                break
+            except ToolTimeout as exc:
+                last_error = f"timeout: {exc}"
+                resolution = await reconcile.resolve(
+                    adapter=adapter, idempotency_key=key, arguments=intent.arguments
+                )
+                if resolution.done:
+                    # The downstream acted; the reply was lost. Commit from its record
+                    # rather than calling again.
+                    result = ToolResult(
+                        status="done",
+                        external_ref=resolution.state.external_ref,
+                        response=resolution.state.response,
+                        amount=intent.amount(),
+                        replayed=True,
+                    )
+                    break
+                if resolution.needs_human:
+                    await self._record_mismatch(
+                        intent=intent,
+                        key=key,
+                        detail=resolution.detail,
+                        actor_id=actor_id,
+                    )
+                    raise ReconciliationMismatch(
+                        resolution.detail, intent_id=intent.intent_id, idempotency_key=key
+                    )
+                if not resolution.may_run or attempts >= self.max_attempts:
+                    if resolution.state.status is KeyStatus.IN_PROGRESS:
+                        await self._record_mismatch(
+                            intent=intent,
+                            key=key,
+                            detail=resolution.detail or "downstream still working",
+                            actor_id=actor_id,
+                            entry_type=EntryType.FAILED,
+                        )
+                        return ExecutionResult(
+                            verdict="pending_downstream",
+                            intent_id=intent.intent_id,
+                            reason=resolution.detail,
+                            code="pending_downstream",
+                            line_id=authorisation.line_id,
+                            idempotency_key=key,
+                            attempts=attempts,
+                        )
+                    break
+                await self._backoff(attempts)
+            except ToolTransientError as exc:
+                last_error = f"transient: {exc}"
+                if attempts >= self.max_attempts:
+                    break
+                # Status first, then retry: never a blind retry after an error that
+                # might have landed.
+                resolution = await reconcile.resolve(
+                    adapter=adapter, idempotency_key=key, arguments=intent.arguments
+                )
+                if resolution.done:
+                    result = ToolResult(
+                        status="done",
+                        external_ref=resolution.state.external_ref,
+                        response=resolution.state.response,
+                        amount=intent.amount(),
+                        replayed=True,
+                    )
+                    break
+                await self._backoff(attempts)
+            except ToolPermanentError as exc:
+                last_error = f"refused: {exc}"
+                break
+
+        if result is None:
+            return await self._fail(
+                intent=intent,
+                authorisation=authorisation,
+                actor_id=actor_id,
+                attempts=attempts,
+                reason=last_error or "the tool did not complete",
+            )
+
+        hook("after_call_before_commit")
+        verified = await adapter.verify_effect(
+            idempotency_key=key, arguments=dict(intent.arguments)
+        )
+
+        async with self.database.session(intent.workspace_id) as session:
+            journal = JournalRepo(session, intent.workspace_id)
+            receipts = ReceiptRepo(session, intent.workspace_id)
+            await receipts.upsert(
+                idempotency_key=key,
+                tool=intent.tool,
+                status="done",
+                external_ref=result.external_ref,
+                response=result.response,
+                verified_effect=verified,
+            )
+            await journal.append(
+                task_id=intent.task_id,
+                entry_type=EntryType.COMMIT,
+                payload={
+                    "intent_id": intent.intent_id,
+                    "external_ref": result.external_ref,
+                    "response": _safe_arguments(result.response),
+                    "attempts": attempts,
+                    "replayed": result.replayed,
+                    "verified_effect": verified,
+                },
+                line_id=authorisation.line_id,
+                idempotency_key=key,
+                intent_id=intent.intent_id,
+                work_order_id=intent.work_order_id,
+                tool=intent.tool,
+                target=intent.target,
+                actor_id=actor_id,
+                amount_usd=intent.amount(),
+            )
+            hook("after_commit_before_checkpoint")
+            await journal.append(
+                task_id=intent.task_id,
+                entry_type=EntryType.CHECKPOINT,
+                payload={
+                    "intent_id": intent.intent_id,
+                    "line_id": authorisation.line_id,
+                    "amendment_id": authorisation.amendment.id
+                    if authorisation.amendment
+                    else None,
+                },
+                line_id=authorisation.line_id,
+                intent_id=intent.intent_id,
+                work_order_id=intent.work_order_id,
+                actor_id=actor_id,
+            )
+            if authorisation.amendment is not None:
+                await AmendmentRepo(session, intent.workspace_id).save(
+                    await self._mark_card_used(session, authorisation.amendment)
+                )
+
+        return ExecutionResult(
+            verdict="executed",
+            intent_id=intent.intent_id,
+            line_id=authorisation.line_id,
+            idempotency_key=key,
+            external_ref=result.external_ref,
+            response=result.response,
+            amendment_id=authorisation.amendment.id if authorisation.amendment else None,
+            attempts=attempts,
+            replayed=result.replayed,
+            verified_effect=verified,
+            reason="executed once",
+        )
+
+    async def _mark_card_used(self, session: Any, amendment: Amendment) -> AmendmentRow:
+        row = await AmendmentRepo(session, amendment.workspace_id).get(amendment.id)
+        row.status = AmendmentStatus.SUPERSEDED.value
+        row.decided_at = self.clock.now()
+        return row
+
+    async def _fail(
+        self,
+        *,
+        intent: Intent,
+        authorisation: _Authorisation,
+        actor_id: str,
+        attempts: int,
+        reason: str,
+    ) -> ExecutionResult:
+        """Record a failure and release the line only when nothing ran."""
+        adapter = self.registry.get(intent.tool)
+        key = authorisation.idempotency_key
+        released = False
+        if key is not None:
+            resolution = await reconcile.resolve(
+                adapter=adapter, idempotency_key=key, arguments=intent.arguments
+            )
+            if resolution.state.status is KeyStatus.UNKNOWN and authorisation.reserved:
+                released = True
+
+        async with self.database.session(intent.workspace_id) as session:
+            journal = JournalRepo(session, intent.workspace_id)
+            await journal.append(
+                task_id=intent.task_id,
+                entry_type=EntryType.FAILED,
+                payload={
+                    "intent_id": intent.intent_id,
+                    "reason": reason,
+                    "attempts": attempts,
+                    "line_released": released,
+                },
+                line_id=authorisation.line_id,
+                idempotency_key=key,
+                intent_id=intent.intent_id,
+                work_order_id=intent.work_order_id,
+                tool=intent.tool,
+                target=intent.target,
+                actor_id=actor_id,
+            )
+            if released and authorisation.line_id:
+                await WorkOrderRepo(session, intent.workspace_id).release_line(
+                    line_id=authorisation.line_id
+                )
+        return ExecutionResult(
+            verdict="failed",
+            intent_id=intent.intent_id,
+            reason=reason,
+            code="tool_failed",
+            line_id=authorisation.line_id,
+            idempotency_key=key,
+            attempts=attempts,
+        )
+
+    async def _record_mismatch(
+        self,
+        *,
+        intent: Intent,
+        key: str,
+        detail: str,
+        actor_id: str,
+        entry_type: EntryType = EntryType.RECONCILIATION_MISMATCH,
+    ) -> None:
+        async with self.database.session(intent.workspace_id) as session:
+            await JournalRepo(session, intent.workspace_id).append(
+                task_id=intent.task_id,
+                entry_type=entry_type,
+                payload={"intent_id": intent.intent_id, "detail": detail},
+                idempotency_key=key,
+                intent_id=intent.intent_id,
+                tool=intent.tool,
+                target=intent.target,
+                actor_id=actor_id,
+            )
+            await EventEmitter(session, intent.workspace_id).emit(
+                WebhookEvent.RECONCILIATION_MISMATCH,
+                {"intent_id": intent.intent_id, "idempotency_key": key, "detail": detail},
+            )
+
+    async def _release(self, authorisation: _Authorisation, *, intent: Intent) -> None:
+        if not (authorisation.reserved and authorisation.line_id):
+            return
+        async with self.database.session(intent.workspace_id) as session:
+            await WorkOrderRepo(session, intent.workspace_id).release_line(
+                line_id=authorisation.line_id
+            )
+
+    async def _backoff(self, attempt: int) -> None:
+        """Exponential backoff with jitter, bounded -- the same key is reused throughout."""
+        base = min(0.2 * (2 ** (attempt - 1)), 2.0)
+        await self._sleep(base * (0.5 + self.rng.random()))
+
+
+def _safe_arguments(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Journal payloads keep structure but never unbounded free text."""
+    out: dict[str, Any] = {}
+    for key, value in arguments.items():
+        if isinstance(value, str) and len(value) > 500:
+            out[key] = value[:500] + "...[truncated]"
+        elif isinstance(value, Decimal):
+            out[key] = str(quantise(value))
+        else:
+            out[key] = value
+    return out
+
+
+def _row_to_amendment(row: AmendmentRow) -> Amendment:
+    from muster.core.models import Approver
+
+    approvers = [
+        Approver.model_validate(item) for item in (row.approvers or {}).get("decisions", [])
+    ]
+    return Amendment(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        task_id=row.task_id,
+        intent_id=row.intent_id,
+        diff=AmendmentDiff.model_validate(row.diff),
+        approval_hash=row.approval_hash,
+        requested_by=row.requested_by,
+        approvers=approvers,
+        status=AmendmentStatus(row.status),
+        required_approvals=row.required_approvals,
+        expires_at=_aware(row.expires_at),
+        created_at=_aware(row.created_at),
+        is_drill=row.is_drill,
+        drill_id=row.drill_id,
+        burst_of=list((row.burst_of or {}).get("ids", [])),
+    )
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        from datetime import timezone
+
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def amendment_binding(*, intent: Intent, expires_at: datetime | None) -> str:
+    """The binding a reviewer's approval covers. Exposed for the console and tests."""
+    return approval_hash(
+        scope_id=intent.intent_id,
+        tool=intent.tool,
+        target=intent.target,
+        arguments=intent.arguments,
+        expires_at=expires_at,
+        workspace_id=intent.workspace_id,
+    )
+
+
+def card_ttl_default() -> timedelta:
+    return ReviewPolicy().card_ttl
+
+
+__all__ = [
+    "ActionPlug",
+    "CrashHook",
+    "ExecutionResult",
+    "MusterError",
+    "amendment_binding",
+]
