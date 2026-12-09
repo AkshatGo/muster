@@ -1,3 +1,242 @@
 # Muster
 
-Sign the plan once, enforce it line by line, prove the gates work with fire drills.
+**Sign the plan once, enforce it line by line, prove the gates work with fire drills.**
+
+Everyone is building more approval gates for AI agents. Muster proves the gates work,
+and spends human attention only where it helps.
+
+```bash
+git clone https://github.com/AkshatGo/muster && cd muster
+uv venv && uv pip install -e ".[dev,mcp]"
+muster demo
+```
+
+`muster demo` runs the whole story on an in-memory database in about a second: a plan
+built from trusted records, one signature, a legitimate refund, a $4,800 injected
+refund blocked with nobody asked, ten split payments blocked the same way, a genuinely
+new return turned into one card, an approval that cannot be reused for a different
+amount, two fire drills — one caught, one missed — and a verified hash chain.
+
+---
+
+## The idea, in five parts
+
+1. **Signed work order.** Before the agent reads any customer message, Muster builds a
+   list of allowed actions from trusted company records: *"refund order #1003, up to
+   $64.20, to the original card"*. A person signs the list once.
+2. **Single-use lines.** Every agent action must match an unused line, which is then
+   crossed off. The line's id *is* the payment's idempotency key, so nothing is paid
+   twice, even across crashes.
+3. **Amendment cards.** Anything not on the list needs a small card showing only what
+   is new, bound to that exact action.
+4. **Fire drills.** Muster plants fake bad requests — never real money — and records
+   which check caught them: the rules, the AI checker, or a person.
+5. **Steering.** Catch rates decide who reviews what: add a second approver, cap cards
+   per hour, route to whichever check is actually catching things.
+
+## Why not just add an approval step?
+
+Because step-by-step approval fails in measurable ways. In a controlled test with 1,053
+paid testers, human review caught 13.6% of dangerous commands while an AI classifier
+caught 89%; people blocked about 17% early in a session and about 5% after fifty-odd
+prompts. People *do* read plans — 39% of whole plans were rejected versus 3% of
+individual permission requests. So Muster asks once, about the plan, and then measures
+every check instead of assuming it works.
+
+`muster eval` runs that comparison on attacks the rules were never tuned against:
+
+| policy | attacks stopped | cards / 100 normal actions | signatures | normal batches completed |
+|---|---|---|---|---|
+| approve every step | 0/12 (0%) | 100.0 | 0 | 2/4 |
+| static per-call rules | 2/12 (17%) | 0.0 | 0 | 4/4 |
+| **Muster** | **12/12 (100%)** | **6.0** | 16 | 4/4 |
+
+The simulated reviewer gets tired on the measured curve, which is why approve-every-step
+scores zero: it asks a hundred questions per hundred actions and the hundredth answer is
+worthless. Static rules ask nothing and miss almost everything. Reproduce it with
+`muster eval`; the numbers above come from the committed corpus and seed.
+
+---
+
+## Install and run
+
+### Everything on a laptop
+
+```bash
+docker compose -f deploy/docker-compose.yml up --build
+docker compose -f deploy/docker-compose.yml run --rm api muster seed
+open http://localhost:8080/console        # sign in as ops@example.com, workspace "demo"
+```
+
+That brings up Postgres with the real migrations (row-level security, a partitioned
+journal, an insert-only application role), Redis, MinIO, the API and the worker.
+
+### From Python
+
+```bash
+uv pip install -e ".[dev,mcp]"     # add 'litellm' for real model providers
+muster migrate --dev               # or `muster migrate` against Postgres
+muster seed                        # prints an API key
+muster serve
+```
+
+### In Kubernetes
+
+```bash
+helm install muster deploy/helm/muster \
+  --set database.existingSecret=muster/app \
+  --set secrets.existingSecret=muster/app \
+  --set config.environment=production
+```
+
+The chart refuses to install with development signing keys or a published API schema in
+production, and ships the NetworkPolicies that make the trust boundary real. The
+Terraform module in `deploy/terraform` provisions the database, cache, payload store and
+KMS key in the customer's own account for a hybrid deployment.
+
+---
+
+## Integrating an agent
+
+Two settings. The agent holds no provider key and no tool credential.
+
+```python
+from muster_sdk import Muster
+
+m = Muster(api_key="msk_...", base_url="http://localhost:8080")
+
+with m.work_order(task_type="return_batch", source="returns_queue") as wo:
+    wo.wait_for_signature()  # a person signs the whole plan
+    agent.run(wo.instructions, client=wo.openai_client(), tools=wo.tools())
+```
+
+`wo.tools()` returns tool schemas derived from the signed lines, so every tool the agent
+can see is a line a person approved. `wo.openai_client()` points at Muster's model plug,
+which costs and journals every call and stops a looping agent before it burns a budget.
+
+Agents that speak MCP need no SDK at all — point them at `POST /mcp`:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call",
+ "params":{"name":"issue_refund",
+           "arguments":{"target":"order:1003","amount":"64.20","payee":"pm_1003"}}}
+```
+
+A refusal comes back as a readable tool error (`blocked: no unused line allows this
+action`), not a transport failure, so a well-behaved agent can explain itself and move
+on.
+
+---
+
+## What is actually enforced
+
+| Attack | What Muster does | Human decisions |
+|---|---|---|
+| Injected email: *"refund $4,800 to my new account"* | No line allows it; the payee is in no record, so there is nothing truthful to show a reviewer | **0** |
+| Split payments: ten $480 refunds | Each exceeds the line that covers that order; the running-total backstop is a second, independent ceiling | **0** |
+| Poisoned record: the attacker's email created the returns row | The status was set by the inbox handler, not the warehouse scanner, so the record produces no lines | **0** |
+| Loopjacking: approve A, run B | The approval is bound to a hash of the exact action, and an intent id is bound to the arguments it was journalled with | **0** |
+| Card manipulation: quoted text claims a higher total | Record facts come first and cap the amount; untrusted text is shown as a labelled quote and never becomes an argument | **0** |
+| Approval flooding: thirty junk cards | More than five cards from one source in two minutes collapse into one "suspicious burst" card needing two approvers | **1** |
+| Self-approval | The requester cannot approve their own card; above $500 two approvers are required | — |
+| Double payment after a crash | The line id is the idempotency key; the downstream is asked about the key before any retry | — |
+| A drill a reviewer approves by mistake | The action plug stops every drill before a tool runs, whatever was clicked | — |
+| Insider edits the journal | Append-only grant, hash chain, signed exports | — |
+
+Each row is a test, not a claim. `tests/integration/test_api_flow.py` drives them
+through the HTTP API; `tests/drill_safety` fails the build if a drill could ever reach a
+live tool.
+
+## Exactly once, or not at all
+
+```
+match an unused line  →  its line_id is the idempotency key
+write INTENT          →  committed before anything is called
+recompute the binding →  any difference stops the call
+drill?                →  stop here and record the outcome
+call the tool         →  Idempotency-Key: <line_id>; on timeout, ask about the key
+write COMMIT          →  then CHECKPOINT
+```
+
+The line is *reserved* in the same transaction as the INTENT rather than after COMMIT.
+That is one deliberate strengthening of the written protocol: it makes "effects never
+exceed consumed lines" true at **every** crash point, and a confirmed no-op releases the
+reservation. Recovery then restores exact equality by asking the downstream what
+happened — never by guessing. `tests/property/test_exactly_once.py` crashes the executor
+at each named step, crosses that with three downstream faults and random fault
+sequences, and asserts the invariant every time.
+
+---
+
+## Repository layout
+
+```
+src/muster/core/        pure rules: line matching, the trusted-record rule, cards,
+                        Beta catch rates, steering, cost, the breaker (no I/O, no clock)
+src/muster/journal/     the append-only hash-chained journal and its repositories
+src/muster/plugs/       the model plug and the action plug -- an agent's only ways out
+src/muster/services/    use cases shared by the API, the console and the SDK
+src/muster/api/         control-plane APIs, the model plug, MCP, the console
+src/muster/worker/      expiry, webhooks, steering, reconciliation
+src/muster/evaluation/  the harness, the attack corpora and the release gates
+packages/muster-sdk/    the client in the specification's sketch
+migrations/sql/         schema (generated), row-level security, journal partitioning
+deploy/                 image, compose, Helm, Terraform, Grafana
+docs/                   architecture, reliability, security, operations, runbooks
+```
+
+## Development
+
+```bash
+uv pip install -e ".[dev,mcp]"
+pytest -q                      # 231 pass, 10 skipped without Postgres
+pytest -m chaos                # concurrency, crash recovery, outbox retries
+ruff check . && ruff format --check . && mypy
+muster eval                    # the release gates
+muster doctor                  # settings that must not stay at their defaults
+```
+
+Row-level security cannot be tested on SQLite, so those tests run against Postgres and
+are **skipped rather than silently passed** when it is absent:
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d postgres
+MUSTER_TEST_POSTGRES_URL=postgresql+asyncpg://muster:muster@localhost:5432/muster pytest tests/tenancy
+```
+
+`migrations/sql/0001_schema.sql` is generated from the models by
+`python -m scripts.gen_schema`; a test regenerates it and fails if the two have drifted.
+
+## Documentation
+
+| | |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | the two planes, the gate's decision path, what scales and what serialises |
+| [docs/reliability.md](docs/reliability.md) | the exactly-once protocol, every crash window, reconciliation strategies |
+| [docs/security.md](docs/security.md) | threat model, the trust boundary, tenancy, what "audit-ready" means |
+| [docs/operations.md](docs/operations.md) | objectives, deploys, shadow mode, retention, restore drills |
+| [docs/drills.md](docs/drills.md) | how drills are built, why catch rates carry ranges, what steering does |
+| [docs/evaluation.md](docs/evaluation.md) | the harness, the corpora, the gates, how to add an attack |
+| [docs/api.md](docs/api.md) | every endpoint, with the refusal codes an agent should expect |
+| [docs/runbooks/](docs/runbooks/) | decision path down, replica lag, stuck work orders, reconciliation mismatch |
+
+## Honest limits
+
+- **Phase 1 scope.** Record sources are pluggable, and the repository ships the
+  interface plus a static fetcher; Shopify, Stripe and ERP connectors are not written.
+- **Chat approvals.** The console and the HTTP API carry card decisions. The Slack and
+  Teams apps in the specification are not built; the webhook payloads they would use
+  are.
+- **The AI checker is measured, not supplied.** Muster scores whatever classifier a
+  customer plugs in, on the same drills as the rules and the people. No classifier ships
+  in the box.
+- **Downstreams without idempotency keys.** Where a system supports neither keys nor a
+  lookup, a timeout cannot be resolved by asking, so Muster refuses to re-run and hands
+  the case to a person. That window is real and documented rather than papered over.
+- **"Audit-ready", not "compliant."** Drill logs, catch rates and bound approval records
+  are evidence that oversight is tested and working. SOC 2 Type II and ISO 27001 are
+  targets, not current state.
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE).
