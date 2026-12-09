@@ -50,9 +50,7 @@ async def pg() -> AsyncIterator[tuple[AsyncConnection, AsyncConnection]]:
     database_name = "muster_rls_test"
     bootstrap = create_async_engine(ADMIN_URL, future=True, isolation_level="AUTOCOMMIT")
     async with bootstrap.connect() as connection:
-        await connection.execute(
-            text(f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)')
-        )
+        await connection.execute(text(f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)'))
         await connection.execute(text(f'CREATE DATABASE "{database_name}"'))
         await connection.execute(
             text(
@@ -88,9 +86,7 @@ async def pg() -> AsyncIterator[tuple[AsyncConnection, AsyncConnection]]:
     await admin_engine.dispose()
     bootstrap = create_async_engine(ADMIN_URL, future=True, isolation_level="AUTOCOMMIT")
     async with bootstrap.connect() as connection:
-        await connection.execute(
-            text(f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)')
-        )
+        await connection.execute(text(f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)'))
     await bootstrap.dispose()
 
 
