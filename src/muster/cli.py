@@ -151,11 +151,18 @@ def migrate(
 @app.command()
 def seed(
     workspace: str = typer.Option("demo", help="Workspace id to create."),
-    api_key_name: str = typer.Option("demo-agent", help="Name for the issued agent key."),
 ) -> None:
-    """Create a workspace, its people, a trusted record source and demo records."""
+    """Create a workspace, its people, a trusted record source and demo records.
+
+    Three keys are issued, because the product's shape is that different people hold
+    different authority: an agent may build a plan and attempt actions, a signer may
+    sign one, and an auditor may take a signed export. An agent that could sign its own
+    plan would make the signature meaningless, and a signer who could rewrite the audit
+    trail would make the evidence worthless.
+    """
     from muster.api.auth import generate_key, hash_key
     from muster.api.deps import build_runtime
+    from muster.demo import LEAD, OPS
     from muster.demo import seed as seed_demo
     from muster.journal.repo import WorkspaceRepo
 
@@ -167,19 +174,38 @@ def seed(
         if runtime.database.is_sqlite:
             await runtime.database.create_all()
         result = await seed_demo(runtime, workspace_id=workspace)
-        raw = generate_key()
+
+        keys: dict[str, str] = {}
         async with runtime.database.session() as session:
-            await WorkspaceRepo(session).create_api_key(
-                workspace_id=workspace,
-                name=api_key_name,
-                role="agent",
-                key_hash=hash_key(raw, pepper=settings.secret_key.get_secret_value()),
-            )
-        console.print_json(data={**result, "api_key": raw})
+            workspaces = WorkspaceRepo(session)
+            signer = await workspaces.actor_by_email(workspace_id=workspace, email=OPS)
+            auditor = await workspaces.actor_by_email(workspace_id=workspace, email=LEAD)
+            for name, role, actor_id in (
+                ("agent", "agent", None),
+                ("signer", "signer", signer.id if signer else None),
+                ("auditor", "auditor", auditor.id if auditor else None),
+            ):
+                raw = generate_key()
+                await workspaces.create_api_key(
+                    workspace_id=workspace,
+                    name=f"demo-{name}",
+                    role=role,
+                    key_hash=hash_key(raw, pepper=settings.secret_key.get_secret_value()),
+                    actor_id=actor_id,
+                )
+                keys[name] = raw
+
+        console.print_json(data={**result, "keys": keys})
         console.print(
             "\n[bold]Point an agent at Muster with two settings:[/bold]\n"
             f"  base_url = http://localhost:{settings.api_port}/v1\n"
-            f"  api_key  = {raw}\n"
+            f"  api_key  = {keys['agent']}\n"
+            "\n[bold]A person signs the plan.[/bold] In the console, or with the signer "
+            "key for a scripted demo:\n"
+            f"  {keys['signer']}\n"
+            "\n[bold]An auditor takes the evidence away.[/bold] Signed, hash-chained:\n"
+            f"  curl -H 'Authorization: Bearer {keys['auditor']}' \\\n"
+            f"       http://localhost:{settings.api_port}/v1/audit/export\n"
         )
         await runtime.aclose()
 

@@ -138,6 +138,8 @@ async def seed(
         await workspaces.add_actor(
             workspace_id=workspace_id, email=OPS, roles=["signer", "reviewer"], team="returns"
         )
+        # The lead reviews cards and takes the audit export: two roles that belong
+        # together in a small team, and are separable in a larger one.
         await workspaces.add_actor(
             workspace_id=workspace_id, email=LEAD, roles=["reviewer", "auditor"], team="returns"
         )

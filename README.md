@@ -68,6 +68,12 @@ docker compose -f deploy/docker-compose.yml run --rm api seed
 open http://localhost:8080/console        # sign in as ops@example.com, workspace "demo"
 ```
 
+`seed` issues three keys, because different people hold different authority: an **agent**
+key may build a plan and attempt actions, a **signer** key may sign one, and an
+**auditor** key may take a signed export. An agent that could sign its own plan would
+make the signature meaningless, and a signer who could rewrite the audit trail would
+make the evidence worthless — so the API refuses each of those, not the documentation.
+
 Host ports are configurable, since 8080 and 5432 are busy on plenty of machines:
 
 ```bash
@@ -76,7 +82,9 @@ MUSTER_PORT=18080 PG_PORT=15432 REDIS_PORT=16379 \
 ```
 
 That brings up Postgres with the real migrations (row-level security, a partitioned
-journal, an insert-only application role), Redis, MinIO, the API and the worker.
+journal, an insert-only application role), Redis, MinIO, the API and the worker. Running
+`muster migrate` again is a no-op: applied files are recorded with their checksum, and
+editing one that has already been applied is refused.
 
 ### From Python
 
