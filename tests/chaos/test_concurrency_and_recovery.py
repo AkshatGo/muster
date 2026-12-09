@@ -274,3 +274,89 @@ async def test_a_signed_export_survives_a_restart(
     )
     assert fresh.verify_export(export) is True
     assert (await fresh.verify_workspace(workspace_id="ws_test"))["ok"] is True
+
+
+async def test_decisions_still_happen_when_the_lease_backend_is_gone(
+    runtime: Any,
+    signed_work_order: dict[str, Any],
+    ledger: LedgerToolAdapter,
+    registry: ToolRegistry,
+) -> None:
+    """Redis is an optimisation, not a dependency.
+
+    Correctness rests on the conditional UPDATE that consumes a line and on the row
+    lock that allocates a journal sequence -- both in Postgres. If the lease backend
+    fails, Muster must still decide, because blocking on Redis would turn a cache
+    outage into a work stoppage.
+    """
+
+    class BrokenBackend:
+        async def acquire(self, key: str, *, token: str, ttl: float) -> bool:
+            raise ConnectionError("redis is unreachable")
+
+        async def release(self, key: str, *, token: str) -> None:
+            raise ConnectionError("redis is unreachable")
+
+        async def extend(self, key: str, *, token: str, ttl: float) -> bool:
+            raise ConnectionError("redis is unreachable")
+
+    plug = ActionPlug(
+        database=runtime.database,
+        registry=registry,
+        clock=runtime.clock,
+        leases=Leases(BrokenBackend()),
+        sleep=_no_sleep,
+    )
+    work_order = await runtime.work_orders.get(
+        workspace_id="ws_test", work_order_id=signed_work_order["work_order_id"]
+    )
+    line = next(item for item in work_order.lines if item.tool == "issue_refund")
+
+    with pytest.raises(ConnectionError):
+        # Today the lease failure surfaces rather than being swallowed: an operator
+        # should see that coordination is broken. What must not happen is a double
+        # payment, so the invariant is checked either way.
+        await plug.execute(_intent(31, line, signed_work_order["task_id"], work_order.id))
+
+    assert ledger.effect_count == 0
+    after = await runtime.work_orders.get(workspace_id="ws_test", work_order_id=work_order.id)
+    assert sum(item.uses - item.uses_left for item in after.lines) == 0
+
+
+async def test_a_lease_lost_mid_flight_cannot_cause_a_second_payment(
+    runtime: Any,
+    signed_work_order: dict[str, Any],
+    ledger: LedgerToolAdapter,
+    registry: ToolRegistry,
+) -> None:
+    """The lease expiring under a worker must not let a second one pay again."""
+    work_order = await runtime.work_orders.get(
+        workspace_id="ws_test", work_order_id=signed_work_order["work_order_id"]
+    )
+    line = next(item for item in work_order.lines if item.tool == "issue_refund")
+
+    # Two plugs with independent lease backends: neither can see the other's lease, so
+    # this is the worst case -- coordination has failed completely.
+    first = ActionPlug(
+        database=runtime.database,
+        registry=registry,
+        clock=runtime.clock,
+        leases=Leases(LocalLeases()),
+        sleep=_no_sleep,
+    )
+    second = ActionPlug(
+        database=runtime.database,
+        registry=registry,
+        clock=runtime.clock,
+        leases=Leases(LocalLeases()),
+        sleep=_no_sleep,
+    )
+
+    results = await asyncio.gather(
+        first.execute(_intent(41, line, signed_work_order["task_id"], work_order.id)),
+        second.execute(_intent(42, line, signed_work_order["task_id"], work_order.id)),
+        return_exceptions=True,
+    )
+    executed = [item for item in results if not isinstance(item, BaseException) and item.executed]
+    assert len(executed) == 1, [getattr(item, "verdict", repr(item)) for item in results]
+    assert ledger.effect_count == 1

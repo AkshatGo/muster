@@ -8,7 +8,10 @@ FROM python:3.12-slim AS build
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
-    UV_LINK_MODE=copy
+    UV_LINK_MODE=copy \
+    # The default 30s is not enough for the larger wheels on a slow or contended
+    # network, and a build that fails on a transient timeout wastes everyone's time.
+    UV_HTTP_TIMEOUT=180
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential \

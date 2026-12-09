@@ -472,3 +472,82 @@ async def test_headline_metrics_are_measured_not_asserted(api: AsyncClient) -> N
     assert metrics["reliability"]["double_payments"] == 0
     assert metrics["value"]["verified_correct"] == 1
     assert metrics["cost"]["cost_per_correct_result_usd"] is not None
+
+
+async def test_a_shadow_source_is_evaluated_but_cannot_be_signed(
+    api: AsyncClient, runtime: Any, source: Any
+) -> None:
+    """Policy changes roll out in shadow mode first.
+
+    A shadow source still produces a draft and still journals what it *would* have
+    admitted — that is the point of the rollout — but signing it is refused, so a new
+    eligibility rule cannot authorise anything until someone promotes it.
+    """
+    shadow = source.model_copy(update={"id": "returns_queue_v2"})
+    await runtime.work_orders.register_source(
+        workspace_id=WORKSPACE, source=shadow, shadow_mode=True
+    )
+    runtime.fetcher.put(
+        "returns_queue_v2", await runtime.fetcher.fetch(source=shadow, workspace_id=WORKSPACE) or []
+    )
+    from muster.demo import demo_records
+
+    runtime.fetcher.put("returns_queue_v2", demo_records(runtime.clock.now()))
+
+    built = await api.post("/v1/work-orders:build", json={"source_id": "returns_queue_v2"})
+    assert built.status_code == 201
+    work_order_id = built.json()["work_order"]["id"]
+    assert built.json()["work_order"]["lines"], "a shadow build still shows what it would admit"
+
+    response = await api.post(f"/v1/work-orders/{work_order_id}:sign", json={})
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "work_order_state"
+    assert "shadow mode" in response.json()["error"]["message"]
+
+
+async def test_a_flagged_source_stops_producing_lines(
+    api: AsyncClient, runtime: Any, source: Any
+) -> None:
+    """A source that flooded the queue is flagged, and a flagged source builds nothing."""
+    from muster.journal.repo import RecordSourceRepo
+
+    async with runtime.database.session(WORKSPACE) as session:
+        await RecordSourceRepo(session, WORKSPACE).flag(
+            source_id="returns_queue", reason="burst rejected"
+        )
+
+    response = await api.post("/v1/work-orders:build", json={"source_id": "returns_queue"})
+    assert response.status_code == 403
+    assert "flagged" in response.json()["error"]["message"]
+
+
+async def test_cost_per_correct_result_can_be_compared_with_a_person(api: AsyncClient) -> None:
+    flow = await _build_and_sign(api)
+    await api.post(
+        "/v1/chat/completions",
+        json={
+            "model": "claude-opus-5",
+            "messages": [{"role": "user", "content": "work the returns batch"}],
+        },
+        headers={"x-muster-task": flow["task"]["task_id"]},
+    )
+    await api.post(
+        "/v1/actions:execute",
+        json={
+            "task_id": flow["task"]["task_id"],
+            "tool": "issue_refund",
+            "target": "order:1003",
+            "arguments": {"amount": "64.20", "payee": "pm_1003"},
+        },
+    )
+    metrics = (await api.get("/v1/metrics/headline", params={"human_minutes_per_case": 6})).json()
+    versus = metrics["value"]["versus_human"]
+    assert versus is not None
+    # Six minutes at the configured loaded wage.
+    assert versus["human_cost_usd"] == "6.50"
+    assert versus["muster_cost_usd"] is not None
+    # One model call and no reviewer time, against six minutes of a person's day.
+    assert 0 < versus["ratio"] < 1, versus
+
+    without = (await api.get("/v1/metrics/headline")).json()
+    assert without["value"]["versus_human"] is None

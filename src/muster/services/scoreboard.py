@@ -213,7 +213,13 @@ class ScoreboardService:
                 applied.append({**rec.as_dict(), "changed": changed})
         return applied
 
-    async def metrics(self, *, workspace_id: str, days: int = 30) -> dict[str, Any]:
+    async def metrics(
+        self,
+        *,
+        workspace_id: str,
+        days: int = 30,
+        human_minutes_per_case: float | None = None,
+    ) -> dict[str, Any]:
         """The six headline numbers, measured rather than asserted."""
         now = self.clock.now()
         since = now - timedelta(days=days)
@@ -294,6 +300,17 @@ class ScoreboardService:
                 "verification_attempted": attempted,
                 "failed_verification": tally.failed_verification,
                 "verification_rate": tally.verification_rate(),
+                # "Correct" means the system of record confirms the intended effect, so
+                # the comparison below divides by verified results, not attempted ones.
+                "versus_human": (
+                    human_comparison(
+                        cost_per_correct=cost_per_correct,
+                        human_minutes_per_case=human_minutes_per_case,
+                        policy=self.cost_policy,
+                    )
+                    if human_minutes_per_case is not None
+                    else None
+                ),
             },
             "as_of": now.isoformat(),
         }

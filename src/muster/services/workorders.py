@@ -11,7 +11,7 @@ from muster.core.canonical import approval_hash
 from muster.core.models import Role, WorkOrder, WorkOrderStatus
 from muster.core.records import BuildResult, RecordSource, build_work_order
 from muster.core.workorder import verify_signature
-from muster.errors import Conflict, Forbidden, WorkOrderState
+from muster.errors import Conflict, Forbidden, NotFound, WorkOrderState
 from muster.journal.chain import EntryType
 from muster.journal.db import Database
 from muster.journal.repo import (
@@ -97,6 +97,17 @@ class WorkOrderService:
                 )
             return RecordSource.model_validate(row.config)
 
+    async def is_shadow(self, *, workspace_id: str, source_id: str | None) -> bool:
+        """Whether a source is still rolling out in shadow mode."""
+        if not source_id:
+            return False
+        async with self.database.read_session(workspace_id) as session:
+            try:
+                row = await RecordSourceRepo(session, workspace_id).get(source_id)
+            except NotFound:
+                return False
+            return bool(row.shadow_mode)
+
     async def sources(self, *, workspace_id: str) -> list[dict[str, Any]]:
         async with self.database.read_session(workspace_id) as session:
             rows = await RecordSourceRepo(session, workspace_id).sources()
@@ -140,6 +151,7 @@ class WorkOrderService:
             expires_at=now + (ttl or DEFAULT_WORK_ORDER_TTL),
             instructions=instructions or _default_instructions(source),
         )
+        shadow = await self.is_shadow(workspace_id=workspace_id, source_id=source.id)
         async with self.database.session(workspace_id) as session:
             await WorkOrderRepo(session, workspace_id).save(
                 result.work_order,
@@ -160,6 +172,9 @@ class WorkOrderService:
                     "backstop": {
                         key: str(value) for key, value in result.work_order.backstop.limits.items()
                     },
+                    # A shadow build records what the new rule *would* have admitted,
+                    # which is the whole point of rolling a policy change out this way.
+                    "shadow": shadow,
                 },
                 work_order_id=result.work_order.id,
                 actor_id=created_by,
@@ -226,6 +241,14 @@ class WorkOrderService:
                 logger.info("self-signed work order", work_order_id=work_order_id, signer=signer)
             if not work_order.lines:
                 raise WorkOrderState("a work order with no lines authorises nothing")
+            if await self.is_shadow(
+                workspace_id=workspace_id, source_id=await self._source_id(session, work_order_id)
+            ):
+                raise WorkOrderState(
+                    "this record source is still in shadow mode: its work orders are "
+                    "evaluated and journalled but cannot be signed",
+                    work_order_id=work_order_id,
+                )
 
             expires_at = work_order.expires_at or now + DEFAULT_WORK_ORDER_TTL
             binding = approval_hash(
@@ -280,6 +303,22 @@ class WorkOrderService:
             "signed_at": now.isoformat(),
             "expires_at": expires_at.isoformat(),
         }
+
+    async def _source_id(self, session: Any, work_order_id: str) -> str | None:
+        from sqlalchemy import select
+
+        from muster.journal.models import WorkOrderRow
+
+        found = (
+            (
+                await session.execute(
+                    select(WorkOrderRow.source_id).where(WorkOrderRow.id == work_order_id)
+                )
+            )
+            .scalars()
+            .first()
+        )
+        return str(found) if found else None
 
     async def close(self, *, workspace_id: str, work_order_id: str, actor: str) -> None:
         async with self.database.session(workspace_id) as session:

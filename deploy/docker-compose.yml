@@ -5,6 +5,11 @@
 #   docker compose -f deploy/docker-compose.yml run --rm api muster seed
 #   open http://localhost:8080/console
 #
+# Host ports are configurable, because 8080 and 5432 are busy on plenty of machines:
+#
+#   MUSTER_PORT=18080 PG_PORT=15432 REDIS_PORT=16379 \
+#     docker compose -f deploy/docker-compose.yml up -d
+#
 # The secrets below are development defaults and are refused outright when
 # MUSTER_ENVIRONMENT=production.
 
@@ -45,7 +50,7 @@ services:
       -c wal_level=replica
       -c max_wal_senders=4
       -c log_min_duration_statement=500
-    ports: ["5432:5432"]
+    ports: ["${PG_PORT:-5432}:5432"]
     volumes: ["postgres-data:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U muster -d muster"]
@@ -56,7 +61,7 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "no", "--save", ""]
-    ports: ["6379:6379"]
+    ports: ["${REDIS_PORT:-6379}:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -69,7 +74,7 @@ services:
     environment:
       MINIO_ROOT_USER: muster
       MINIO_ROOT_PASSWORD: muster-dev-secret
-    ports: ["9000:9000", "9001:9001"]
+    ports: ["${MINIO_PORT:-9000}:9000", "${MINIO_CONSOLE_PORT:-9001}:9001"]
     volumes: ["minio-data:/data"]
 
   migrate:
@@ -80,7 +85,7 @@ services:
   api:
     <<: *app
     command: ["serve"]
-    ports: ["8080:8080"]
+    ports: ["${MUSTER_PORT:-8080}:8080"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -100,7 +105,7 @@ services:
     image: prom/prometheus:latest
     command: ["--config.file=/etc/prometheus/prometheus.yml"]
     volumes: ["./grafana/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
-    ports: ["9090:9090"]
+    ports: ["${PROMETHEUS_PORT:-9090}:9090"]
     profiles: ["observability"]
 
   grafana:
@@ -111,7 +116,7 @@ services:
     volumes:
       - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./grafana/datasources:/etc/grafana/provisioning/datasources:ro
-    ports: ["3000:3000"]
+    ports: ["${GRAFANA_PORT:-3000}:3000"]
     profiles: ["observability"]
 
 volumes:

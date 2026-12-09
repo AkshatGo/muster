@@ -68,6 +68,13 @@ docker compose -f deploy/docker-compose.yml run --rm api muster seed
 open http://localhost:8080/console        # sign in as ops@example.com, workspace "demo"
 ```
 
+Host ports are configurable, since 8080 and 5432 are busy on plenty of machines:
+
+```bash
+MUSTER_PORT=18080 PG_PORT=15432 REDIS_PORT=16379 \
+  docker compose -f deploy/docker-compose.yml up -d
+```
+
 That brings up Postgres with the real migrations (row-level security, a partitioned
 journal, an insert-only application role), Redis, MinIO, the API and the worker.
 
