@@ -162,9 +162,7 @@ def evaluate_team(
         subject=evidence.subject,
         action=SteeringAction.NONE,
         enable=False,
-        reason=(
-            f"P(rate < {policy.protect_below:.0%}) = {probability:.0%}: within tolerance"
-        ),
+        reason=(f"P(rate < {policy.protect_below:.0%}) = {probability:.0%}: within tolerance"),
         estimate=rate.estimate,
         interval=rate.interval,
         drills=evidence.drills,
@@ -172,9 +170,7 @@ def evaluate_team(
     )
 
 
-def evaluate_reviewer(
-    evidence: Evidence, *, policy: SteeringPolicy
-) -> Recommendation:
+def evaluate_reviewer(evidence: Evidence, *, policy: SteeringPolicy) -> Recommendation:
     """Reroute one reviewer's high-value cards. Private: routing only, never reported."""
     if not evidence.sufficient:
         return _insufficient(evidence, policy)

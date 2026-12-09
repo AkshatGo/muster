@@ -160,12 +160,16 @@ class Recovery:
             else:
                 await tasks.set_status(task_id, "RUNNING")
 
-        logger.info("task resumed", task_id=task_id, **{
-            "open_intents": report.open_intents,
-            "committed": report.committed_from_downstream,
-            "released": report.released,
-            "needs_human": report.needs_human,
-        })
+        logger.info(
+            "task resumed",
+            task_id=task_id,
+            **{
+                "open_intents": report.open_intents,
+                "committed": report.committed_from_downstream,
+                "released": report.released,
+                "needs_human": report.needs_human,
+            },
+        )
         return report
 
     async def _resolve_entry(self, *, workspace_id: str, entry: JournalEntry) -> ResolvedIntent:
@@ -192,9 +196,7 @@ class Recovery:
             orders = WorkOrderRepo(session, workspace_id)
 
             if resolution.done:
-                verified = await adapter.verify_effect(
-                    idempotency_key=key, arguments=arguments
-                )
+                verified = await adapter.verify_effect(idempotency_key=key, arguments=arguments)
                 await receipts.upsert(
                     idempotency_key=key,
                     tool=tool,

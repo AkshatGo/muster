@@ -34,9 +34,7 @@ async def list_amendments(
 async def get_amendment(
     amendment_id: str, runtime: RuntimeDep, principal: PrincipalDep
 ) -> dict[str, Any]:
-    return await runtime.review.get(
-        workspace_id=principal.workspace_id, amendment_id=amendment_id
-    )
+    return await runtime.review.get(workspace_id=principal.workspace_id, amendment_id=amendment_id)
 
 
 @router.post("/amendments/{amendment_id}:decide")

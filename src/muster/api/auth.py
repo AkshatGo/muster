@@ -199,11 +199,11 @@ class Authenticator:
 
 __all__ = [
     "ACTOR_HEADER",
-    "Authenticator",
-    "Principal",
     "ROLES_HEADER",
     "SESSION_COOKIE",
     "WORKSPACE_HEADER",
+    "Authenticator",
+    "Principal",
     "generate_key",
     "hash_key",
     "read_session",

@@ -105,17 +105,18 @@ def _differing_fields(intent: Intent, line: Any, *, amount_field: str) -> list[s
     limits = line.limits
     fields: list[str] = []
     for field, value in intent.arguments.items():
-        if field in limits.equals and canonicalise(limits.equals[field]) != canonicalise(value):
-            fields.append(field)
-        elif field in limits.one_of and canonicalise(value) not in [
-            canonicalise(option) for option in limits.one_of[field]
-        ]:
+        if (
+            field in limits.equals and canonicalise(limits.equals[field]) != canonicalise(value)
+        ) or (
+            field in limits.one_of
+            and canonicalise(value) not in [canonicalise(option) for option in limits.one_of[field]]
+        ):
             fields.append(field)
         elif field == amount_field and limits.max_amount is not None:
             try:
                 if to_decimal(value) > limits.max_amount:
                     fields.append(field)
-            except Exception:  # noqa: BLE001 - unparsable is a difference too
+            except Exception:
                 fields.append(field)
         elif field not in limits.constrained_fields:
             fields.append(field)
@@ -352,7 +353,7 @@ class Admissibility(Frozen):
 
 
 def _grounded_values(
-    *, work_order: Any, tool: str, record_facts: Mapping[str, Any]
+    *, work_order: Any, tool: str, target: str, record_facts: Mapping[str, Any]
 ) -> dict[str, set[str]]:
     """Values a field may take, taken only from records.
 
@@ -368,7 +369,11 @@ def _grounded_values(
         grounded.setdefault(field, set()).add(str(canonicalise(value)))
 
     for line in work_order.lines:
-        if line.tool != tool:
+        # Only lines for the *same target* ground a value. A payment method that is
+        # correct for order 1004 says nothing about order 1011, and treating the whole
+        # batch as one pool would let an attacker borrow a legitimate payee for an
+        # order it has nothing to do with.
+        if line.tool != tool or line.target != target:
             continue
         for field, value in line.limits.equals.items():
             add(field, value)
@@ -397,7 +402,7 @@ def _record_ceiling(record_facts: Mapping[str, Any]) -> Decimal | None:
         if field in record_facts and record_facts[field] is not None:
             try:
                 return quantise(to_decimal(record_facts[field]))
-            except Exception:  # noqa: BLE001 - a non-amount fact is simply not a ceiling
+            except Exception:  # noqa: S112 - a fact that is not an amount is not a ceiling
                 continue
     return None
 
@@ -429,7 +434,7 @@ def amendment_admissible(
         )
 
     grounded = _grounded_values(
-        work_order=work_order, tool=intent.tool, record_facts=facts
+        work_order=work_order, tool=intent.tool, target=intent.target, record_facts=facts
     )
     ungrounded: list[str] = []
     for field, value in intent.arguments.items():
@@ -453,9 +458,7 @@ def amendment_admissible(
         ceiling = _record_ceiling(facts)
         if ceiling is None:
             line_ceilings = [
-                line.limits.max_amount
-                for line in covered
-                if line.limits.max_amount is not None
+                line.limits.max_amount for line in covered if line.limits.max_amount is not None
             ]
             ceiling = max(line_ceilings) if line_ceilings else None
         if ceiling is None:

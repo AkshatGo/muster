@@ -8,7 +8,7 @@ forgive -- and the tenancy suite tests both layers.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -37,6 +37,7 @@ Money = Numeric(18, 6)
 # SQLite, so surrogate keys are BIGINT in Postgres and INTEGER there.
 BigId = BigInteger().with_variant(Integer, "sqlite")
 
+
 class UTCDateTime(TypeDecorator[datetime]):
     """Timestamps that are always timezone-aware, whichever database stored them.
 
@@ -52,15 +53,15 @@ class UTCDateTime(TypeDecorator[datetime]):
         if value is None:
             return None
         if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            value = value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
     def process_result_value(self, value: datetime | None, dialect: object) -> datetime | None:
         if value is None:
             return None
         if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
 
 NAMING_CONVENTION = {
@@ -73,7 +74,7 @@ NAMING_CONVENTION = {
 
 
 def utcnow() -> datetime:
-    return datetime.now(tz=timezone.utc)
+    return datetime.now(tz=UTC)
 
 
 class Base(DeclarativeBase):
@@ -135,12 +136,20 @@ class ApiKey(Base, TimestampMixin):
 
 
 class RecordSourceRow(Base, TimestampMixin):
-    """The trusted-record rule for one system, per workspace."""
+    """The trusted-record rule for one system, per workspace.
+
+    Keyed on (workspace_id, id) rather than id alone: source ids are chosen by the
+    customer ("returns_queue"), so two tenants naming their queue the same thing must
+    not collide. Every other tenant-scoped id is a content hash that already includes
+    the workspace.
+    """
 
     __tablename__ = "record_sources"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id"), primary_key=True, index=True
+    )
     system: Mapped[str] = mapped_column(String(100))
     task_type: Mapped[str] = mapped_column(String(100), index=True)
     config: Mapped[dict[str, Any]] = mapped_column(default=dict)
@@ -152,9 +161,7 @@ class RecordSourceRow(Base, TimestampMixin):
 class WorkOrderRow(Base, TimestampMixin):
     __tablename__ = "work_orders"
     __table_args__ = (
-        CheckConstraint(
-            "status in ('DRAFT','SIGNED','CLOSED','REVOKED')", name="status_known"
-        ),
+        CheckConstraint("status in ('DRAFT','SIGNED','CLOSED','REVOKED')", name="status_known"),
         Index("ix_work_orders_workspace_status", "workspace_id", "status"),
     )
 
@@ -205,12 +212,17 @@ class LineRow(Base):
 
 
 class TaskRow(Base, TimestampMixin):
-    """One run of an agent against a work order, with its breaker state."""
+    """One run of an agent against a work order, with its breaker state.
+
+    Keyed on (workspace_id, id): a task id may come from the caller's own system, so two
+    tenants can legitimately use the same one. Without the composite key, a tenant
+    naming a task after another tenant's would collide instead of simply missing.
+    """
 
     __tablename__ = "tasks"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    workspace_id: Mapped[str] = mapped_column(String(64), index=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
     work_order_id: Mapped[str | None] = mapped_column(String(64), index=True, default=None)
     status: Mapped[str] = mapped_column(String(24), default="RUNNING", index=True)
     seq: Mapped[int] = mapped_column(Integer, default=0)

@@ -179,7 +179,7 @@ class ReviewService:
                 is_drill=row.is_drill,
                 drill_id=row.drill_id,
             )
-            await EventEmitter(session, workspace_id).emit(
+            await EventEmitter(session, workspace_id, clock=self.clock).emit(
                 WebhookEvent.CARD_DECIDED,
                 {
                     "amendment_id": amendment_id,
@@ -302,7 +302,7 @@ class ReviewService:
             await scores.bump(
                 subject=f"reviewer:{actor}", scope="reviewer_private", caught=caught, now=now
             )
-            await EventEmitter(session, workspace_id).emit(
+            await EventEmitter(session, workspace_id, clock=self.clock).emit(
                 WebhookEvent.DRILL_OUTCOME,
                 {
                     "drill_id": drill_row.id,
@@ -374,9 +374,7 @@ class ReviewService:
             logger.info("cards expired as rejections", workspace_id=workspace_id, count=expired)
         return expired
 
-    async def assign(
-        self, *, workspace_id: str, amendment_id: str, reviewer_id: str
-    ) -> None:
+    async def assign(self, *, workspace_id: str, amendment_id: str, reviewer_id: str) -> None:
         """Routing. Steering may send a reviewer's high-value cards elsewhere."""
         async with self.database.session(workspace_id) as session:
             cards = AmendmentRepo(session, workspace_id)

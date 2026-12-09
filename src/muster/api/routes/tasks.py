@@ -32,18 +32,14 @@ async def get_task(task_id: str, runtime: RuntimeDep, principal: PrincipalDep) -
 
 
 @router.post("/tasks/{task_id}:resume")
-async def resume_task(
-    task_id: str, runtime: RuntimeDep, principal: PrincipalDep
-) -> dict[str, Any]:
+async def resume_task(task_id: str, runtime: RuntimeDep, principal: PrincipalDep) -> dict[str, Any]:
     """Continue from the journal.
 
     Every intent with an unknown outcome is resolved by asking the downstream about its
     idempotency key -- committed if it acted, released if it never saw it, handed to a
     person if it cannot say. Unused lines show exactly what is left to do.
     """
-    report = await runtime.agents.resume(
-        workspace_id=principal.workspace_id, task_id=task_id
-    )
+    report = await runtime.agents.resume(workspace_id=principal.workspace_id, task_id=task_id)
     return report.as_dict()
 
 

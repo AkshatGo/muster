@@ -18,6 +18,7 @@ from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 
 from muster.api.deps import PrincipalDep, RuntimeDep
+from muster.core.canonical import canonicalise
 from muster.core.money import to_decimal
 from muster.errors import MusterError
 from muster.journal.repo import TaskRepo, WorkOrderRepo
@@ -44,13 +45,11 @@ async def mcp_endpoint(
 ) -> JSONResponse:
     try:
         body = await request.json()
-    except Exception:  # noqa: BLE001 - a malformed body is a protocol error, not a crash
+    except Exception:
         return _error(None, _PARSE_ERROR, "request body is not valid JSON")
 
     if isinstance(body, list):
-        results = [
-            await _dispatch(message, runtime, principal, x_muster_task) for message in body
-        ]
+        results = [await _dispatch(message, runtime, principal, x_muster_task) for message in body]
         return JSONResponse(content=[item for item in results if item is not None])
 
     result = await _dispatch(body, runtime, principal, x_muster_task)
@@ -150,9 +149,7 @@ async def _tools_for(runtime: Any, principal: Any, task_id: str) -> list[dict[st
         task = await TaskRepo(session, principal.workspace_id).ensure(task_id)
         if not task.work_order_id:
             return []
-        work_order = await WorkOrderRepo(session, principal.workspace_id).get(
-            task.work_order_id
-        )
+        work_order = await WorkOrderRepo(session, principal.workspace_id).get(task.work_order_id)
     return [
         {
             "name": schema["name"],
@@ -192,12 +189,16 @@ def _payload(
     if error is not None:
         code, text = error
         return {"jsonrpc": JSONRPC, "id": message_id, "error": {"code": code, "message": text}}
-    return {"jsonrpc": JSONRPC, "id": message_id, "result": result or {}}
+    # Amounts travel as exact decimal strings: JSON has no decimal type, and turning
+    # money into a float on the way out would undo the care taken everywhere else.
+    body: dict[str, Any] = canonicalise(result or {}, allow_floats=True)
+    return {"jsonrpc": JSONRPC, "id": message_id, "result": body}
 
 
 def _error(message_id: Any, code: int, text: str) -> JSONResponse:
     return JSONResponse(
-        status_code=400, content={"jsonrpc": JSONRPC, "id": message_id, "error": {"code": code, "message": text}}
+        status_code=400,
+        content={"jsonrpc": JSONRPC, "id": message_id, "error": {"code": code, "message": text}},
     )
 
 

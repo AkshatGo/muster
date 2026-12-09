@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import random
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import Any
 
 import httpx
@@ -61,9 +61,7 @@ class Worker:
         return [row.id for row in rows]
 
     async def run(self) -> None:
-        configure(
-            level=self.runtime.settings.log_level, json_output=self.runtime.settings.log_json
-        )
+        configure(level=self.runtime.settings.log_level, json_output=self.runtime.settings.log_json)
         logger.info("worker started", once=self.config.once)
         if self.runtime.database.is_sqlite:
             await self.runtime.database.create_all()
@@ -104,7 +102,7 @@ class Worker:
                 await step()
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001 - a loop must never die silently
+            except Exception as exc:
                 logger.error("worker loop failed", step=step.__name__, error=str(exc)[:300])
             try:
                 await asyncio.wait_for(self._stopping.wait(), timeout=interval)
@@ -146,8 +144,7 @@ class Worker:
                 open_entries = [
                     entry
                     for entry in _open_intents(sorted(rows, key=lambda row: row.seq))
-                    if entry.created_at
-                    and _aware(entry.created_at) <= cutoff
+                    if entry.created_at and _aware(entry.created_at) <= cutoff
                 ]
                 if not open_entries:
                     continue
@@ -175,9 +172,7 @@ class Worker:
                     endpoint = await repo.endpoint(delivery.endpoint_id)
                     body = canonical_json(delivery.payload, allow_floats=True)
                     timestamp = str(int(self.runtime.clock.now().timestamp()))
-                    signature = sign_payload(
-                        secret=endpoint.secret, timestamp=timestamp, body=body
-                    )
+                    signature = sign_payload(secret=endpoint.secret, timestamp=timestamp, body=body)
                     attempts = delivery.attempts + 1
                     try:
                         response = await client.post(
@@ -216,12 +211,10 @@ class Worker:
                             error=error,
                         )
                         WEBHOOK_DELIVERIES.labels("failed").inc()
-                        logger.error(
-                            "webhook gave up", delivery_id=delivery.id, attempts=attempts
-                        )
+                        logger.error("webhook gave up", delivery_id=delivery.id, attempts=attempts)
                         continue
 
-                    backoff = min(2**attempts, 600) * (0.5 + random.random())  # noqa: S311
+                    backoff = min(2**attempts, 600) * (0.5 + random.random())
                     await repo.mark(
                         delivery_id=delivery.id,
                         status="RETRY",
@@ -298,9 +291,8 @@ class Worker:
 
 
 def _aware(value: Any) -> Any:
-    from datetime import timezone
 
-    return value if getattr(value, "tzinfo", None) else value.replace(tzinfo=timezone.utc)
+    return value if getattr(value, "tzinfo", None) else value.replace(tzinfo=UTC)
 
 
 def _parse(value: str) -> Any:

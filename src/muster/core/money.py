@@ -11,9 +11,16 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 MINOR_UNITS: dict[str, int] = {
-    "USD": 2, "EUR": 2, "GBP": 2, "INR": 2, "AUD": 2, "CAD": 2,
-    "JPY": 0, "KRW": 0,
-    "BHD": 3, "KWD": 3,
+    "USD": 2,
+    "EUR": 2,
+    "GBP": 2,
+    "INR": 2,
+    "AUD": 2,
+    "CAD": 2,
+    "JPY": 0,
+    "KRW": 0,
+    "BHD": 3,
+    "KWD": 3,
 }
 DEFAULT_CURRENCY = "USD"
 
@@ -50,6 +57,19 @@ def quantise(value: Any, currency: str = DEFAULT_CURRENCY) -> Decimal:
     exponent = MINOR_UNITS.get(currency.upper(), 2)
     quantum = Decimal(1).scaleb(-exponent)
     return to_decimal(value).quantize(quantum, rounding=ROUND_HALF_UP)
+
+
+MICRO = Decimal("0.000001")
+
+
+def micro(value: Any) -> Decimal:
+    """Round to a millionth of a unit -- the scale costs are accumulated at.
+
+    Payment amounts are quantised to the currency's minor unit, but model spend is
+    routinely a few thousandths of a cent. Rounding those to cents would make them
+    disappear, and the spend-without-progress breaker would never see any spend at all.
+    """
+    return to_decimal(value).quantize(MICRO, rounding=ROUND_HALF_UP)
 
 
 def is_non_negative(value: Decimal) -> bool:

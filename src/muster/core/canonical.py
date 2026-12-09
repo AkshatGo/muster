@@ -17,7 +17,7 @@ import hashlib
 import json
 import unicodedata
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -89,7 +89,7 @@ def format_decimal(value: Decimal) -> str:
 def _iso_instant(value: datetime) -> str:
     if value.tzinfo is None:
         raise CanonicalisationError("datetimes must be timezone-aware")
-    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    return value.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def canonical_json(value: Any, *, allow_floats: bool = False) -> str:

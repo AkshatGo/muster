@@ -26,7 +26,7 @@ import httpx
 from muster.clock import SYSTEM_CLOCK, Clock
 from muster.config import Settings, get_settings
 from muster.core.cost import BreakerPolicy, BreakerState, CostPolicy, ModelPrice, check_breaker
-from muster.core.money import quantise
+from muster.core.money import micro
 from muster.errors import BreakerTripped, ConfigError, Undecidable
 from muster.journal.chain import EntryType
 from muster.journal.db import Database
@@ -171,7 +171,7 @@ class LiteLLMProvider(ModelProvider):
 
     def __init__(self, *, api_key: str | None = None, extra: Mapping[str, Any] | None = None):
         try:
-            import litellm  # noqa: PLC0415 - optional dependency, imported on use
+            import litellm
         except ImportError as exc:  # pragma: no cover - optional extra
             raise ConfigError(
                 "the litellm extra is not installed: pip install 'muster[litellm]'"
@@ -419,7 +419,7 @@ class ModelPlug:
                         reply=reply,
                         cost_usd=Decimal(0),
                         replayed=True,
-                        saved_usd=quantise(hit.cost_usd or Decimal(0)),
+                        saved_usd=micro(hit.cost_usd or Decimal(0)),
                         latency_ms=int((time.monotonic() - started) * 1000),
                     )
 
@@ -482,7 +482,7 @@ class ModelPlug:
                     },
                     actor_id=actor_id,
                 )
-                await EventEmitter(session, workspace_id).emit(
+                await EventEmitter(session, workspace_id, clock=self.clock).emit(
                     WebhookEvent.TASK_TRIPPED,
                     {
                         "task_id": task_id,

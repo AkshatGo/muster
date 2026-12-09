@@ -59,9 +59,7 @@ class AuditService:
                 since=since, until=until, limit=limit
             )
             drills = (
-                await DrillRepo(session, workspace_id).list(limit=limit)
-                if include_drills
-                else []
+                await DrillRepo(session, workspace_id).list(limit=limit) if include_drills else []
             )
 
         payload = {
@@ -125,9 +123,7 @@ class AuditService:
                 return {"task_id": task_id, "ok": False, "seq": exc.seq, "reason": exc.reason}
         return {"task_id": task_id, "ok": True, "entries": count}
 
-    async def verify_workspace(
-        self, *, workspace_id: str, limit: int = 10_000
-    ) -> dict[str, Any]:
+    async def verify_workspace(self, *, workspace_id: str, limit: int = 10_000) -> dict[str, Any]:
         """Verify every task's chain. The operation an auditor asks to watch you run."""
         async with self.database.read_session(workspace_id) as session:
             entries = await JournalRepo(session, workspace_id).export(limit=limit)
@@ -182,9 +178,11 @@ class AuditService:
             journal = JournalRepo(session, workspace_id)
             entries = await journal.export(limit=100_000)
             for entry in entries:
-                if match and match.lower() in canonical_json(
-                    entry.payload or {}, allow_floats=True
-                ).lower():
+                if (
+                    match
+                    and match.lower()
+                    in canonical_json(entry.payload or {}, allow_floats=True).lower()
+                ):
                     await journal.redact(
                         entry_id=entry.id,
                         payload=redaction_payload(reason=reason, fields=list(PII_FIELDS)),

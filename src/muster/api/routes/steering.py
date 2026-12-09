@@ -21,6 +21,4 @@ async def current(runtime: RuntimeDep, principal: PrincipalDep) -> dict[str, Any
 async def recompute(runtime: RuntimeDep, principal: PrincipalDep) -> dict[str, Any]:
     """Re-derive every switch from the evidence. The worker also does this on a timer."""
     principal.require("admin", "signer")
-    return {
-        "recommendations": await runtime.scoreboard.steer(workspace_id=principal.workspace_id)
-    }
+    return {"recommendations": await runtime.scoreboard.steer(workspace_id=principal.workspace_id)}

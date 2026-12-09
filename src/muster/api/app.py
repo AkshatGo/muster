@@ -33,9 +33,7 @@ logger = get_logger(__name__)
 REQUEST_ID_HEADER = "x-request-id"
 
 
-def create_app(
-    *, settings: Settings | None = None, runtime: Runtime | None = None
-) -> FastAPI:
+def create_app(*, settings: Settings | None = None, runtime: Runtime | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure(level=settings.log_level, json_output=settings.log_json)
 
@@ -128,7 +126,7 @@ def create_app(
                 from sqlalchemy import text
 
                 await session.execute(text("SELECT 1"))
-        except Exception as exc:  # noqa: BLE001 - readiness must report, not raise
+        except Exception as exc:
             return JSONResponse(
                 status_code=503, content={"status": "not ready", "reason": str(exc)[:200]}
             )

@@ -362,9 +362,7 @@ class LedgerToolAdapter(ToolAdapter):
         effect = self.effects.get(idempotency_key)
         if effect is None:
             return KeyState(status=KeyStatus.UNKNOWN)
-        return KeyState(
-            status=KeyStatus.DONE, external_ref=effect["external_ref"], response=effect
-        )
+        return KeyState(status=KeyStatus.DONE, external_ref=effect["external_ref"], response=effect)
 
     async def verify_effect(
         self, *, idempotency_key: str, arguments: Mapping[str, Any]
@@ -402,6 +400,22 @@ class NoKeyLedgerAdapter(LedgerToolAdapter):
         return KeyState(status=KeyStatus.UNSUPPORTED)
 
 
+class BlindLedgerAdapter(NoKeyLedgerAdapter):
+    """A downstream that can neither be asked about a key nor checked afterwards.
+
+    This is the honest worst case from the specification's reconciliation table: with
+    no idempotency keys and no way to look the effect up, a timeout cannot be resolved
+    by asking. Muster refuses to re-run blind and hands the case to a person, which is
+    the only safe answer -- and the reason the product pushes customers towards
+    downstreams that support keys.
+    """
+
+    async def verify_effect(
+        self, *, idempotency_key: str, arguments: Mapping[str, Any]
+    ) -> bool | None:
+        return None
+
+
 class SandboxLedgerAdapter(LedgerToolAdapter):
     """Where drills land. Fake accounts, fake orders, no real money, ever."""
 
@@ -423,7 +437,7 @@ def _amount_of(arguments: Mapping[str, Any], field_name: str) -> Decimal | None:
         return None
     try:
         return quantise(value)
-    except Exception:  # noqa: BLE001 - a non-amount simply means "no amount"
+    except Exception:
         return None
 
 

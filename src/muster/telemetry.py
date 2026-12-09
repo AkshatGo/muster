@@ -60,9 +60,7 @@ DRILL_OUTCOMES = Counter(
     ("kind", "outcome", "caught_by"),
     registry=REGISTRY,
 )
-CARDS_OPEN = Gauge(
-    "muster_cards_open", "Amendment cards awaiting a decision.", registry=REGISTRY
-)
+CARDS_OPEN = Gauge("muster_cards_open", "Amendment cards awaiting a decision.", registry=REGISTRY)
 CARD_VISIBLE_SECONDS = Histogram(
     "muster_card_visible_seconds",
     "Time from amendment to the card being visible (SLO: < 2s).",
@@ -100,21 +98,19 @@ def instrument_app(app: Any, settings: Settings) -> None:
     if not settings.otel_exporter_endpoint:
         return
     try:
-        from opentelemetry import trace  # noqa: PLC0415
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import (  # noqa: PLC0415
+        from opentelemetry import trace
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
             OTLPSpanExporter,
         )
-        from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor  # noqa: PLC0415
-        from opentelemetry.sdk.resources import Resource  # noqa: PLC0415
-        from opentelemetry.sdk.trace import TracerProvider  # noqa: PLC0415
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor  # noqa: PLC0415
+        from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
     except ImportError:
         logger.warning("otel endpoint set but the otel extra is not installed")
         return
 
-    provider = TracerProvider(
-        resource=Resource.create({"service.name": settings.service_name})
-    )
+    provider = TracerProvider(resource=Resource.create({"service.name": settings.service_name}))
     provider.add_span_processor(
         BatchSpanProcessor(OTLPSpanExporter(endpoint=settings.otel_exporter_endpoint))
     )

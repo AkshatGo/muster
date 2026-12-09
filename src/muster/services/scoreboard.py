@@ -8,8 +8,7 @@ safety measurement into a performance review.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -151,9 +150,7 @@ class ScoreboardService:
                         subject=subject, action=SteeringAction.SECOND_APPROVER.value
                     )
                     recommendations.append(
-                        evaluate_team(
-                            evidence, policy=self.policy, currently_protected=currently
-                        )
+                        evaluate_team(evidence, policy=self.policy, currently_protected=currently)
                     )
                 elif scope == "reviewer_private":
                     recommendations.append(evaluate_reviewer(evidence, policy=self.policy))
@@ -204,7 +201,7 @@ class ScoreboardService:
                         entry_type=EntryType.STEERING_CHANGED,
                         payload=rec.as_dict(),
                     )
-                    await EventEmitter(session, workspace_id).emit(
+                    await EventEmitter(session, workspace_id, clock=self.clock).emit(
                         WebhookEvent.SCORES_UPDATED, rec.as_dict()
                     )
                     logger.info(
@@ -247,9 +244,7 @@ class ScoreboardService:
         )
         cost_per_correct = tally.cost_per_correct_result(self.cost_policy)
 
-        people = next(
-            (row for row in scores if row.subject == CheckKind.PEOPLE.value), None
-        )
+        people = next((row for row in scores if row.subject == CheckKind.PEOPLE.value), None)
         rules = next((row for row in scores if row.subject == CheckKind.RULES.value), None)
 
         return {
@@ -305,9 +300,8 @@ class ScoreboardService:
 
 
 def _aware(value: datetime) -> datetime:
-    from datetime import timezone
 
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def human_comparison(
@@ -316,9 +310,7 @@ def human_comparison(
     """Cost per correct result against what a person costs for the same case."""
     from muster.core.cost import human_baseline_cost
 
-    human = human_baseline_cost(
-        minutes_per_case=human_minutes_per_case, cases=1, policy=policy
-    )
+    human = human_baseline_cost(minutes_per_case=human_minutes_per_case, cases=1, policy=policy)
     if cost_per_correct is None:
         return {"human_cost_usd": str(human), "muster_cost_usd": None, "ratio": None}
     ratio = float(cost_per_correct / human) if human else None

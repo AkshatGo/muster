@@ -41,7 +41,7 @@ def strategy_for(adapter: ToolAdapter) -> Strategy:
 class Resolution:
     """What reconciliation concluded, and what the caller may now do."""
 
-    __slots__ = ("strategy", "state", "may_run", "needs_human", "detail")
+    __slots__ = ("detail", "may_run", "needs_human", "state", "strategy")
 
     def __init__(
         self,

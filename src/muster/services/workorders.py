@@ -11,7 +11,7 @@ from muster.core.canonical import approval_hash
 from muster.core.models import Role, WorkOrder, WorkOrderStatus
 from muster.core.records import BuildResult, RecordSource, build_work_order
 from muster.core.workorder import verify_signature
-from muster.errors import Conflict, Forbidden, NotFound, WorkOrderState
+from muster.errors import Conflict, Forbidden, WorkOrderState
 from muster.journal.chain import EntryType
 from muster.journal.db import Database
 from muster.journal.repo import (
@@ -264,7 +264,7 @@ class WorkOrderService:
                 work_order_id=work_order.id,
                 actor_id=signer,
             )
-            await EventEmitter(session, workspace_id).emit(
+            await EventEmitter(session, workspace_id, clock=self.clock).emit(
                 WebhookEvent.WORK_ORDER_SIGNED,
                 {
                     "work_order_id": work_order.id,

@@ -40,12 +40,8 @@ async def verify(runtime: RuntimeDep, principal: PrincipalDep) -> dict[str, Any]
 
 
 @router.get("/verify/{task_id}")
-async def verify_task(
-    task_id: str, runtime: RuntimeDep, principal: PrincipalDep
-) -> dict[str, Any]:
-    return await runtime.audit.verify_task(
-        workspace_id=principal.workspace_id, task_id=task_id
-    )
+async def verify_task(task_id: str, runtime: RuntimeDep, principal: PrincipalDep) -> dict[str, Any]:
+    return await runtime.audit.verify_task(workspace_id=principal.workspace_id, task_id=task_id)
 
 
 @router.post("/redact")

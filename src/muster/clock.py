@@ -7,14 +7,14 @@ or an expiry at an exact instant instead of sleeping and hoping.
 from __future__ import annotations
 
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 
 class Clock:
     """The real clock."""
 
     def now(self) -> datetime:
-        return datetime.now(tz=timezone.utc)
+        return datetime.now(tz=UTC)
 
     def monotonic_rng(self, seed: int | None = None) -> random.Random:
         return random.Random(seed)

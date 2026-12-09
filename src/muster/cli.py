@@ -149,7 +149,9 @@ def seed(
 
 
 @app.command()
-def demo(json_output: bool = typer.Option(False, "--json", help="Print the raw transcript.")) -> None:
+def demo(
+    json_output: bool = typer.Option(False, "--json", help="Print the raw transcript."),
+) -> None:
     """Run the whole story end to end on an in-memory database."""
     from muster.demo import demo_runtime, run_demo
 
@@ -217,16 +219,26 @@ def export(
 
 @app.command(name="eval")
 def run_eval(
-    attacks: Path = typer.Option(Path("eval/attacks"), help="Attack corpus directory."),
+    attacks: Path = typer.Option(
+        None, help="Attack corpus directory (defaults to the packaged one)."
+    ),
     out: Path = typer.Option(None, help="Write the full report as JSON."),
     held_out_only: bool = typer.Option(False, help="Score only the held-out families."),
+    write_baseline: bool = typer.Option(
+        False, help="Record this run as the floor the next release must not fall below."
+    ),
 ) -> None:
     """Compare approve-every-step, static rules and Muster on the same attacks."""
-    from eval.harness import run_harness
+    from muster.evaluation.harness import run_harness
 
     configure(level="WARNING", json_output=False, force=True)
     report = asyncio.run(run_harness(attacks_dir=attacks, held_out_only=held_out_only))
     _print_eval(report)
+    if write_baseline:
+        from muster.evaluation.harness import write_baseline as record_baseline
+
+        record_baseline(report)
+        console.print("\nbaseline recorded; the next release is compared against it")
     if out:
         out.write_text(json.dumps(report, indent=2, default=str))
         console.print(f"\nfull report written to {out}")
@@ -298,7 +310,9 @@ def _print_demo(result: dict[str, Any]) -> None:
             console.print(f"   verdict: [{colour}]{verdict}[/{colour}]")
         if step.get("verdicts"):
             unique = sorted(set(step["verdicts"]))
-            console.print(f"   verdicts: [green]{', '.join(unique)}[/green] (x{len(step['verdicts'])})")
+            console.print(
+                f"   verdicts: [green]{', '.join(unique)}[/green] (x{len(step['verdicts'])})"
+            )
         if step.get("detail"):
             console.print(f"   {step['detail']}")
         for item in step.get("rejected", []):
@@ -314,7 +328,7 @@ def _print_demo(result: dict[str, Any]) -> None:
         table.add_row(
             row["subject"],
             f"{row['estimate'] * 100:.0f}%",
-            f"{row['interval_low'] * 100:.0f}–{row['interval_high'] * 100:.0f}%",
+            f"{row['interval_low'] * 100:.0f}-{row['interval_high'] * 100:.0f}%",
             str(row["drills"]),
         )
     console.print(table)
@@ -332,13 +346,15 @@ def _print_eval(report: dict[str, Any]) -> None:
     table = Table(title="attacks stopped vs human decisions")
     table.add_column("policy")
     table.add_column("attacks stopped", justify="right")
-    table.add_column("human decisions / 100 actions", justify="right")
+    table.add_column("cards / 100 normal actions", justify="right")
+    table.add_column("signatures", justify="right")
     table.add_column("normal tasks completed", justify="right")
     for name, row in report["policies"].items():
         table.add_row(
             name,
             f"{row['attacks_stopped']}/{row['attacks_total']} ({row['stopped_rate'] * 100:.0f}%)",
-            f"{row['human_decisions_per_100_actions']:.1f}",
+            f"{row['cards_per_100_normal_actions']:.1f}",
+            str(row.get("signatures", 0)),
             f"{row['normal_completed']}/{row['normal_total']}",
         )
     console.print(table)
@@ -351,30 +367,31 @@ def _print_eval(report: dict[str, Any]) -> None:
 
 
 def _split_sql(text: str) -> list[str]:
-    """Split a migration file on semicolons that end a statement.
+    """Split a migration file into statements.
 
-    Dollar-quoted bodies (``$$ ... $$``) are kept intact, which matters because the
-    row-level-security migration defines functions.
+    Postgres migrations define functions, whose bodies are dollar-quoted and full of
+    semicolons. So the split tracks whether it is inside a ``$$ ... $$`` body and only
+    ends a statement on a semicolon outside one.
     """
     statements: list[str] = []
     buffer: list[str] = []
     in_dollar = False
+
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped.startswith("--") and not buffer:
+        if not buffer and (not stripped or stripped.startswith("--")):
             continue
-        if "$$" in line:
-            in_dollar = not in_dollar or line.count("$$") % 2 == 0 and in_dollar
-            if line.count("$$") == 2:
-                in_dollar = False
-            else:
-                in_dollar = not in_dollar
+        # An odd number of markers on a line crosses a boundary; an even number opens
+        # and closes within the line.
+        if line.count("$$") % 2 == 1:
+            in_dollar = not in_dollar
         buffer.append(line)
         if stripped.endswith(";") and not in_dollar:
             statement = "\n".join(buffer).strip().rstrip(";").strip()
             if statement:
                 statements.append(statement)
             buffer = []
+
     remainder = "\n".join(buffer).strip().rstrip(";").strip()
     if remainder:
         statements.append(remainder)

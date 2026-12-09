@@ -89,9 +89,7 @@ async def create_api_key(
         repo = WorkspaceRepo(session)
         actor_id = None
         if body.actor_email:
-            actor = await repo.actor_by_email(
-                workspace_id=workspace_id, email=body.actor_email
-            )
+            actor = await repo.actor_by_email(workspace_id=workspace_id, email=body.actor_email)
             actor_id = actor.id if actor else None
         key = await repo.create_api_key(
             workspace_id=workspace_id,

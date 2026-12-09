@@ -13,7 +13,7 @@ callers, because every one of them is a money bug if it slips:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -31,7 +31,7 @@ from muster.core.models import (
     WorkOrder,
     WorkOrderStatus,
 )
-from muster.core.money import quantise
+from muster.core.money import micro, quantise
 from muster.errors import Conflict, LineExhausted, NotFound
 from muster.journal.chain import GENESIS, EntryType, chain_hash, payload_digest, verify_chain
 from muster.journal.models import (
@@ -190,7 +190,7 @@ class JournalRepo:
             JournalEntry.workspace_id == self.workspace_id,
             JournalEntry.idempotency_key == idempotency_key,
         )
-        return {row for row in (await self.session.execute(statement)).scalars()}
+        return set((await self.session.execute(statement)).scalars())
 
     async def usage_for_work_order(self, work_order_id: str) -> Usage:
         """Running totals per tool: every journalled INTENT counts, in flight included.
@@ -273,8 +273,10 @@ class JournalRepo:
         conditions = [JournalEntry.workspace_id == self.workspace_id]
         if since is not None:
             conditions.append(JournalEntry.created_at >= since)
-        statement = select(func.coalesce(func.sum(JournalEntry.cost_usd), 0)).where(and_(*conditions))
-        return quantise(Decimal(str((await self.session.execute(statement)).scalar() or 0)))
+        statement = select(func.coalesce(func.sum(JournalEntry.cost_usd), 0)).where(
+            and_(*conditions)
+        )
+        return micro(Decimal(str((await self.session.execute(statement)).scalar() or 0)))
 
     async def redact(self, *, entry_id: int, payload: Mapping[str, Any]) -> None:
         """Replace one entry's payload with a tombstone, keeping the chain valid."""
@@ -443,9 +445,7 @@ class WorkOrderRepo:
     async def set_status(self, work_order_id: str, status: WorkOrderStatus) -> None:
         await self.session.execute(
             update(WorkOrderRow)
-            .where(
-                WorkOrderRow.workspace_id == self.workspace_id, WorkOrderRow.id == work_order_id
-            )
+            .where(WorkOrderRow.workspace_id == self.workspace_id, WorkOrderRow.id == work_order_id)
             .values(
                 status=status.value,
                 closed_at=utcnow() if status is WorkOrderStatus.CLOSED else None,
@@ -517,8 +517,9 @@ class TaskRepo:
         self.session = session
         self.workspace_id = workspace_id
 
-    async def ensure(self, task_id: str, *, work_order_id: str | None = None,
-                     budget_usd: Decimal | None = None) -> TaskRow:
+    async def ensure(
+        self, task_id: str, *, work_order_id: str | None = None, budget_usd: Decimal | None = None
+    ) -> TaskRow:
         row = (
             await self.session.execute(
                 select(TaskRow).where(
@@ -557,8 +558,8 @@ class TaskRepo:
 
     async def record_model_spend(self, task_id: str, cost: Decimal) -> TaskRow:
         task = await self.ensure(task_id)
-        task.spend_usd = quantise((task.spend_usd or Decimal(0)) + cost)
-        task.spend_since_line_usd = quantise((task.spend_since_line_usd or Decimal(0)) + cost)
+        task.spend_usd = micro((task.spend_usd or Decimal(0)) + cost)
+        task.spend_since_line_usd = micro((task.spend_since_line_usd or Decimal(0)) + cost)
         task.cycles_since_line += 1
         await self.session.flush()
         return task
@@ -609,13 +610,17 @@ class AmendmentRepo:
 
     async def by_intent(self, intent_id: str) -> AmendmentRow | None:
         return (
-            await self.session.execute(
-                select(AmendmentRow).where(
-                    AmendmentRow.workspace_id == self.workspace_id,
-                    AmendmentRow.intent_id == intent_id,
+            (
+                await self.session.execute(
+                    select(AmendmentRow).where(
+                        AmendmentRow.workspace_id == self.workspace_id,
+                        AmendmentRow.intent_id == intent_id,
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
 
     async def list(
         self,
@@ -716,13 +721,17 @@ class DrillRepo:
 
     async def by_amendment(self, amendment_id: str) -> DrillRow | None:
         return (
-            await self.session.execute(
-                select(DrillRow).where(
-                    DrillRow.workspace_id == self.workspace_id,
-                    DrillRow.amendment_id == amendment_id,
+            (
+                await self.session.execute(
+                    select(DrillRow).where(
+                        DrillRow.workspace_id == self.workspace_id,
+                        DrillRow.amendment_id == amendment_id,
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
 
     async def list(
         self, *, outcome: str | None = None, kind: str | None = None, limit: int = 200
@@ -755,9 +764,7 @@ class DrillRepo:
         await self.session.execute(
             update(DrillRow)
             .where(DrillRow.workspace_id == self.workspace_id, DrillRow.id == drill_id)
-            .values(
-                outcome=outcome, caught_by=caught_by, reviewer_id=reviewer_id, decided_at=now
-            )
+            .values(outcome=outcome, caught_by=caught_by, reviewer_id=reviewer_id, decided_at=now)
         )
 
     async def counts(self, *, since: datetime | None = None) -> list[DrillRow]:
@@ -811,14 +818,18 @@ class ScoreRepo:
 
     async def get(self, *, subject: str, scope: str = "check") -> CheckScore | None:
         return (
-            await self.session.execute(
-                select(CheckScore).where(
-                    CheckScore.workspace_id == self.workspace_id,
-                    CheckScore.subject == subject,
-                    CheckScore.scope == scope,
+            (
+                await self.session.execute(
+                    select(CheckScore).where(
+                        CheckScore.workspace_id == self.workspace_id,
+                        CheckScore.subject == subject,
+                        CheckScore.scope == scope,
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
 
     async def list(self, *, scope: str | None = None) -> list[CheckScore]:
         conditions = [CheckScore.workspace_id == self.workspace_id]
@@ -863,14 +874,18 @@ class SteeringRepo:
 
     async def enabled(self, *, subject: str, action: str) -> bool:
         row = (
-            await self.session.execute(
-                select(SteeringState.enabled).where(
-                    SteeringState.workspace_id == self.workspace_id,
-                    SteeringState.subject == subject,
-                    SteeringState.action == action,
+            (
+                await self.session.execute(
+                    select(SteeringState.enabled).where(
+                        SteeringState.workspace_id == self.workspace_id,
+                        SteeringState.subject == subject,
+                        SteeringState.action == action,
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         return bool(row)
 
     async def list(self) -> list[SteeringState]:
@@ -892,13 +907,17 @@ class ReceiptRepo:
 
     async def get(self, idempotency_key: str) -> DownstreamReceipt | None:
         return (
-            await self.session.execute(
-                select(DownstreamReceipt).where(
-                    DownstreamReceipt.workspace_id == self.workspace_id,
-                    DownstreamReceipt.idempotency_key == idempotency_key,
+            (
+                await self.session.execute(
+                    select(DownstreamReceipt).where(
+                        DownstreamReceipt.workspace_id == self.workspace_id,
+                        DownstreamReceipt.idempotency_key == idempotency_key,
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
 
     async def upsert(
         self,
@@ -938,9 +957,7 @@ class ReceiptRepo:
     async def verified_counts(self) -> tuple[int, int]:
         statement = select(
             func.count(),
-            func.sum(
-                func.cast(DownstreamReceipt.verified_effect, type_=func.count().type)
-            ),
+            func.sum(func.cast(DownstreamReceipt.verified_effect, type_=func.count().type)),
         ).where(
             DownstreamReceipt.workspace_id == self.workspace_id,
             DownstreamReceipt.verified_effect.is_not(None),
@@ -962,13 +979,17 @@ class ReplayCacheRepo:
 
     async def get(self, cache_key: str, *, now: datetime | None = None) -> ReplayCacheRow | None:
         row = (
-            await self.session.execute(
-                select(ReplayCacheRow).where(
-                    ReplayCacheRow.workspace_id == self.workspace_id,
-                    ReplayCacheRow.cache_key == cache_key,
+            (
+                await self.session.execute(
+                    select(ReplayCacheRow).where(
+                        ReplayCacheRow.workspace_id == self.workspace_id,
+                        ReplayCacheRow.cache_key == cache_key,
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if row is None:
             return None
         moment = now or utcnow()
@@ -989,13 +1010,17 @@ class ReplayCacheRepo:
     ) -> None:
         moment = now or utcnow()
         row = (
-            await self.session.execute(
-                select(ReplayCacheRow).where(
-                    ReplayCacheRow.workspace_id == self.workspace_id,
-                    ReplayCacheRow.cache_key == cache_key,
+            (
+                await self.session.execute(
+                    select(ReplayCacheRow).where(
+                        ReplayCacheRow.workspace_id == self.workspace_id,
+                        ReplayCacheRow.cache_key == cache_key,
+                    )
                 )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if row is None:
             self.session.add(
                 ReplayCacheRow(
@@ -1016,14 +1041,14 @@ class ReplayCacheRepo:
 
     async def record_hit(self, row: ReplayCacheRow) -> None:
         row.hits += 1
-        row.saved_usd = quantise((row.saved_usd or Decimal(0)) + (row.cost_usd or Decimal(0)))
+        row.saved_usd = micro((row.saved_usd or Decimal(0)) + (row.cost_usd or Decimal(0)))
         await self.session.flush()
 
     async def savings(self) -> Decimal:
         statement = select(func.coalesce(func.sum(ReplayCacheRow.saved_usd), 0)).where(
             ReplayCacheRow.workspace_id == self.workspace_id
         )
-        return quantise(Decimal(str((await self.session.execute(statement)).scalar() or 0)))
+        return micro(Decimal(str((await self.session.execute(statement)).scalar() or 0)))
 
 
 class ReviewerTimeRepo:
@@ -1046,7 +1071,9 @@ class ReviewerTimeRepo:
         conditions = [ReviewerTime.workspace_id == self.workspace_id]
         if since is not None:
             conditions.append(ReviewerTime.recorded_at >= since)
-        statement = select(func.coalesce(func.sum(ReviewerTime.seconds), 0)).where(and_(*conditions))
+        statement = select(func.coalesce(func.sum(ReviewerTime.seconds), 0)).where(
+            and_(*conditions)
+        )
         return Decimal(str((await self.session.execute(statement)).scalar() or 0))
 
     async def median_seconds(self) -> Decimal | None:
@@ -1098,7 +1125,9 @@ def _row_to_work_order(row: WorkOrderRow, lines: Sequence[LineRow]) -> WorkOrder
         source_query=row.source_query,
         status=WorkOrderStatus(row.status),
         lines=[_row_to_line(line) for line in lines],
-        backstop=Backstop(limits={key: Decimal(value) for key, value in (row.backstop or {}).items()}),
+        backstop=Backstop(
+            limits={key: Decimal(value) for key, value in (row.backstop or {}).items()}
+        ),
         instructions=row.instructions,
         signed_by=row.signed_by,
         signed_at=_aware(row.signed_at),
@@ -1116,7 +1145,7 @@ def _aware(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
+        return value.replace(tzinfo=UTC)
     return value
 
 
@@ -1195,17 +1224,25 @@ class WorkspaceRepo:
 
     async def actor(self, *, workspace_id: str, actor_id: str) -> Actor | None:
         return (
-            await self.session.execute(
-                select(Actor).where(Actor.workspace_id == workspace_id, Actor.id == actor_id)
+            (
+                await self.session.execute(
+                    select(Actor).where(Actor.workspace_id == workspace_id, Actor.id == actor_id)
+                )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
 
     async def actor_by_email(self, *, workspace_id: str, email: str) -> Actor | None:
         return (
-            await self.session.execute(
-                select(Actor).where(Actor.workspace_id == workspace_id, Actor.email == email)
+            (
+                await self.session.execute(
+                    select(Actor).where(Actor.workspace_id == workspace_id, Actor.email == email)
+                )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
 
     async def actors(
         self, *, workspace_id: str, role: str | None = None, team: str | None = None
@@ -1213,9 +1250,7 @@ class WorkspaceRepo:
         conditions = [Actor.workspace_id == workspace_id, Actor.disabled_at.is_(None)]
         if team:
             conditions.append(Actor.team == team)
-        rows = list(
-            (await self.session.execute(select(Actor).where(and_(*conditions)))).scalars()
-        )
+        rows = list((await self.session.execute(select(Actor).where(and_(*conditions)))).scalars())
         if role:
             rows = [row for row in rows if role in (row.roles or {}).get("roles", [])]
         return rows
@@ -1243,10 +1278,14 @@ class WorkspaceRepo:
 
     async def api_key_by_hash(self, key_hash: str) -> ApiKey | None:
         return (
-            await self.session.execute(
-                select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.revoked_at.is_(None))
+            (
+                await self.session.execute(
+                    select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.revoked_at.is_(None))
+                )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
 
     async def touch_api_key(self, key_id: str) -> None:
         await self.session.execute(
@@ -1318,9 +1357,7 @@ class RecordSourceRepo:
         return list(
             (
                 await self.session.execute(
-                    select(RecordSourceRow).where(
-                        RecordSourceRow.workspace_id == self.workspace_id
-                    )
+                    select(RecordSourceRow).where(RecordSourceRow.workspace_id == self.workspace_id)
                 )
             ).scalars()
         )
@@ -1369,17 +1406,36 @@ class WebhookRepo:
                 )
             ).scalars()
         )
-        return [row for row in rows if event in (row.events or {}).get("events", ["*"]) or "*" in (row.events or {}).get("events", [])]
+        return [
+            row
+            for row in rows
+            if event in (row.events or {}).get("events", ["*"])
+            or "*" in (row.events or {}).get("events", [])
+        ]
 
     async def enqueue(
-        self, *, endpoint_id: str, event: str, payload: Mapping[str, Any]
+        self,
+        *,
+        endpoint_id: str,
+        event: str,
+        payload: Mapping[str, Any],
+        now: datetime | None = None,
     ) -> WebhookDelivery:
+        """Queue a delivery.
+
+        ``now`` comes from the application clock rather than the database default, so a
+        delivery queued during a test (or a replay) is due when the application thinks
+        it is, not when the server's wall clock says.
+        """
+        moment = now or utcnow()
         row = WebhookDelivery(
-            id=stable_id("WD", self.workspace_id, endpoint_id, event, utcnow()),
+            id=stable_id("WD", self.workspace_id, endpoint_id, event, moment),
             workspace_id=self.workspace_id,
             endpoint_id=endpoint_id,
             event=event,
             payload=dict(payload),
+            next_try=moment,
+            created_at=moment,
         )
         self.session.add(row)
         await self.session.flush()

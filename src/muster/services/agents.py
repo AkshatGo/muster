@@ -91,8 +91,7 @@ class AgentService:
             resolved_work_order = work_order_id or task.work_order_id
 
         intent = Intent(
-            intent_id=intent_id
-            or stable_id("IN", workspace_id, task_id, tool, target, arguments),
+            intent_id=intent_id or stable_id("IN", workspace_id, task_id, tool, target, arguments),
             workspace_id=workspace_id,
             task_id=task_id,
             tool=tool,

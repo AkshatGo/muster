@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from muster.clock import SYSTEM_CLOCK, Clock
 from muster.core.canonical import canonical_json
 from muster.journal.repo import WebhookRepo
 
@@ -51,9 +52,12 @@ class EventEmitter:
     emits one.
     """
 
-    def __init__(self, session: AsyncSession, workspace_id: str) -> None:
+    def __init__(
+        self, session: AsyncSession, workspace_id: str, *, clock: Clock = SYSTEM_CLOCK
+    ) -> None:
         self.repo = WebhookRepo(session, workspace_id)
         self.workspace_id = workspace_id
+        self.clock = clock
 
     async def emit(self, event: WebhookEvent, payload: Mapping[str, Any]) -> int:
         endpoints = await self.repo.endpoints(event.value)
@@ -63,7 +67,12 @@ class EventEmitter:
             "data": dict(payload),
         }
         for endpoint in endpoints:
-            await self.repo.enqueue(endpoint_id=endpoint.id, event=event.value, payload=body)
+            await self.repo.enqueue(
+                endpoint_id=endpoint.id,
+                event=event.value,
+                payload=body,
+                now=self.clock.now(),
+            )
         return len(endpoints)
 
     @staticmethod

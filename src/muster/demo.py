@@ -12,20 +12,20 @@ it happen on their own machine in under a minute.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 from muster.api.deps import Runtime, build_runtime
 from muster.clock import Clock
 from muster.core.models import CheckKind, DrillKind
-from muster.errors import MusterError
 from muster.core.records import (
     EligibilityRule,
     FieldMapping,
     LineTemplate,
     RecordSource,
 )
+from muster.errors import MusterError
 from muster.journal.repo import WorkspaceRepo
 from muster.plugs.model import EchoProvider, ModelCall
 from muster.services.workorders import StaticRecordFetcher
@@ -60,9 +60,7 @@ def returns_source() -> RecordSource:
                 target_field="id",
                 target_prefix="order:",
                 fields=[
-                    FieldMapping(
-                        line_field="amount", record_field="total", kind="max_amount"
-                    ),
+                    FieldMapping(line_field="amount", record_field="total", kind="max_amount"),
                     FieldMapping(line_field="payee", record_field="payment_method_id"),
                 ],
                 note_template="refund for order {record_id}, original payment method only",
@@ -492,7 +490,7 @@ class _FixedishClock(Clock):
     """Real time, but always timezone-aware -- the demo prints stable-looking output."""
 
     def now(self) -> datetime:
-        return datetime.now(tz=timezone.utc)
+        return datetime.now(tz=UTC)
 
 
 __all__ = ["demo_records", "demo_runtime", "returns_source", "run_demo", "seed"]

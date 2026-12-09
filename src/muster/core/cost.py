@@ -19,7 +19,7 @@ from decimal import Decimal
 from pydantic import Field
 
 from muster.core.models import Frozen
-from muster.core.money import quantise, to_decimal
+from muster.core.money import micro, quantise, to_decimal
 
 DEFAULT_LOADED_WAGE_PER_HOUR = Decimal("65.00")
 
@@ -77,13 +77,13 @@ class ResultTally(Frozen):
     breaker_savings: Decimal = Decimal(0)
 
     def total_cost(self, policy: CostPolicy) -> Decimal:
-        return quantise(self.model_cost + policy.reviewer_cost(self.reviewer_seconds))
+        return micro(self.model_cost + policy.reviewer_cost(self.reviewer_seconds))
 
     def cost_per_correct_result(self, policy: CostPolicy) -> Decimal | None:
         """``None`` when nothing has been verified yet -- never a divide-by-zero zero."""
         if self.correct_results <= 0:
             return None
-        return quantise(self.total_cost(policy) / Decimal(self.correct_results))
+        return micro(self.total_cost(policy) / Decimal(self.correct_results))
 
     def verification_rate(self) -> float | None:
         if self.attempted_results <= 0:
@@ -138,9 +138,9 @@ def check_breaker(*, state: BreakerState, policy: BreakerPolicy) -> BreakerVerdi
             tripped=True,
             reason=(
                 f"{state.cycles_since_line} model cycles and "
-                f"${quantise(state.spend_since_line)} spent without consuming a line"
+                f"${micro(state.spend_since_line)} spent without consuming a line"
             ),
-            money_stopped=quantise(state.spend_since_line),
+            money_stopped=micro(state.spend_since_line),
         )
     if policy.task_budget is not None and policy.task_budget > 0:
         share = state.spend_since_line / policy.task_budget
@@ -148,11 +148,11 @@ def check_breaker(*, state: BreakerState, policy: BreakerPolicy) -> BreakerVerdi
             return BreakerVerdict(
                 tripped=True,
                 reason=(
-                    f"${quantise(state.spend_since_line)} since the last consumed line is "
+                    f"${micro(state.spend_since_line)} since the last consumed line is "
                     f"{share:.0%} of the ${quantise(policy.task_budget)} task budget "
                     f"(limit {policy.budget_fraction:.0%})"
                 ),
-                money_stopped=quantise(state.spend_since_line),
+                money_stopped=micro(state.spend_since_line),
             )
     return BreakerVerdict(tripped=False)
 
@@ -178,4 +178,4 @@ def retried_step_success(transient_failure: float, attempts: int) -> float:
 def replay_savings(*, cached_calls: Sequence[Decimal] | Mapping[str, Decimal]) -> Decimal:
     """What replaying finished steps from cache saved on a resumed task."""
     values = cached_calls.values() if isinstance(cached_calls, Mapping) else cached_calls
-    return quantise(sum(values, Decimal(0)))
+    return micro(sum(values, Decimal(0)))

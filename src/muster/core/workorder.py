@@ -102,7 +102,7 @@ def _amount_reason(arguments: dict[str, object], limits: LineLimits) -> str | No
         return f"{limits.amount_field} is required by the line"
     try:
         amount = quantise(raw, limits.currency)
-    except Exception:  # noqa: BLE001 - any unparsable amount is a mismatch, not a crash
+    except Exception:
         return f"{limits.amount_field}={raw!r} is not an amount"
     if amount < 0:
         return f"{limits.amount_field} must not be negative"

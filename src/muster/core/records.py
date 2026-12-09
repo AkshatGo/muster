@@ -177,8 +177,11 @@ def build_line(
         if mapping.kind == "equals":
             equals[mapping.line_field] = value
         elif mapping.kind == "one_of":
-            options = list(value) if isinstance(value, Sequence) and not isinstance(value, str) \
+            options = (
+                list(value)
+                if isinstance(value, Sequence) and not isinstance(value, str)
                 else [value]
+            )
             one_of[mapping.line_field] = options
         else:
             max_amount = quantise(value, mapping.quantise_currency or template.currency)
@@ -242,9 +245,7 @@ def build_work_order(
         try:
             for template in source.templates:
                 lines.append(
-                    build_line(
-                        source=source, template=template, record=record, work_order_id=wo_id
-                    )
+                    build_line(source=source, template=template, record=record, work_order_id=wo_id)
                 )
         except RecordRuleError as exc:
             lines = [line for line in lines if record_id not in line.line_id]

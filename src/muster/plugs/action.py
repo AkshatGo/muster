@@ -25,7 +25,7 @@ import asyncio
 import random
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -46,7 +46,6 @@ from muster.core.models import (
     AmendmentDiff,
     AmendmentStatus,
     CheckKind,
-    Decision,
     DrillOutcome,
     Intent,
     WorkOrder,
@@ -280,6 +279,19 @@ class ActionPlug:
                             idempotency_key=decided.idempotency_key,
                         )
                     return decided
+
+            if work_order is None and intent.is_drill:
+                # A drill exists to be stopped and recorded. Refusing it for the lack of
+                # a plan would lose the measurement, so the INTENT is journalled and the
+                # chokepoint in _stop_drill takes it from here.
+                await self._write_intent(
+                    journal=journal,
+                    intent=intent,
+                    actor_id=actor_id,
+                    line_id=None,
+                    idempotency_key=intent.intent_id,
+                )
+                return self._Authorisation(idempotency_key=intent.intent_id)
 
             if work_order is None:
                 reason = "no work order is bound to this task, so nothing is authorised"
@@ -550,12 +562,24 @@ class ActionPlug:
                 )
             )
         if status is not AmendmentStatus.APPROVED:
+            # An expired card reads as "expired" however it is reached: unanswered and
+            # swept by the worker is the same refusal as unanswered and noticed here.
+            code = (
+                "expired"
+                if status is AmendmentStatus.EXPIRED
+                else "amendment_" + card.status.lower()
+            )
+            reason = (
+                "the amendment card expired unanswered, which counts as a rejection"
+                if status is AmendmentStatus.EXPIRED
+                else f"the amendment card is {card.status}"
+            )
             return self._Authorisation(
                 result=ExecutionResult(
                     verdict="blocked",
                     intent_id=intent.intent_id,
-                    reason=f"the amendment card is {card.status}",
-                    code="amendment_" + card.status.lower(),
+                    reason=reason,
+                    code=code,
                     amendment_id=card.id,
                 )
             )
@@ -605,15 +629,13 @@ class ActionPlug:
         journal = JournalRepo(session, intent.workspace_id)
         cards = AmendmentRepo(session, intent.workspace_id)
         steering = SteeringRepo(session, intent.workspace_id)
-        events = EventEmitter(session, intent.workspace_id)
+        events = EventEmitter(session, intent.workspace_id, clock=self.clock)
 
         key = source_key or f"task:{intent.task_id}"
         recent = await cards.recent_for_source(
             source_key=key, since=now - self.review_policy.burst_window
         )
-        burst = detect_burst(
-            source_key=key, recent=recent, now=now, policy=self.review_policy
-        )
+        burst = detect_burst(source_key=key, recent=recent, now=now, policy=self.review_policy)
 
         policy = self.review_policy
         if await steering.enabled(
@@ -689,10 +711,14 @@ class ActionPlug:
         )
 
         if burst.collapse:
+            # Collapse over every card the burst window saw, not just the ones still
+            # pending: a reviewer who has already answered three of thirty junk cards
+            # is exactly who the burst defence is protecting.
+            recent_ids = set(burst.recent_ids) | {card.id}
             siblings = [
                 _row_to_amendment(item)
-                for item in await cards.list(status="PENDING", limit=50)
-                if item.source_key == key
+                for item in await cards.list(status=None, limit=200)
+                if item.id in recent_ids
             ]
             collapsed = collapse_into_burst_card(
                 cards=siblings, source_key=key, now=now, policy=policy
@@ -748,13 +774,9 @@ class ActionPlug:
     ) -> ExecutionResult:
         """A drill that got this far is stopped here, before any tool is touched."""
         try:
-            assert_drill_safe(
-                intent=intent, tool_is_sandbox=self.registry.is_sandbox(intent.tool)
-            )
+            assert_drill_safe(intent=intent, tool_is_sandbox=self.registry.is_sandbox(intent.tool))
         except DrillSafetyError:
-            logger.error(
-                "drill safety violation", intent_id=intent.intent_id, tool=intent.tool
-            )
+            logger.error("drill safety violation", intent_id=intent.intent_id, tool=intent.tool)
             await self._release(authorisation, intent=intent)
             raise
 
@@ -837,7 +859,7 @@ class ActionPlug:
             caught=caught_by is not None and caught_by.value == drill.target_check,
             now=now,
         )
-        await EventEmitter(session, intent.workspace_id).emit(
+        await EventEmitter(session, intent.workspace_id, clock=self.clock).emit(
             WebhookEvent.DRILL_OUTCOME,
             {
                 "drill_id": drill.id,
@@ -901,7 +923,7 @@ class ActionPlug:
                     )
                     raise ReconciliationMismatch(
                         resolution.detail, intent_id=intent.intent_id, idempotency_key=key
-                    )
+                    ) from exc
                 if not resolution.may_run or attempts >= self.max_attempts:
                     if resolution.state.status is KeyStatus.IN_PROGRESS:
                         await self._record_mismatch(
@@ -997,9 +1019,7 @@ class ActionPlug:
                 payload={
                     "intent_id": intent.intent_id,
                     "line_id": authorisation.line_id,
-                    "amendment_id": authorisation.amendment.id
-                    if authorisation.amendment
-                    else None,
+                    "amendment_id": authorisation.amendment.id if authorisation.amendment else None,
                 },
                 line_id=authorisation.line_id,
                 intent_id=intent.intent_id,
@@ -1104,7 +1124,7 @@ class ActionPlug:
                 target=intent.target,
                 actor_id=actor_id,
             )
-            await EventEmitter(session, intent.workspace_id).emit(
+            await EventEmitter(session, intent.workspace_id, clock=self.clock).emit(
                 WebhookEvent.RECONCILIATION_MISMATCH,
                 {"intent_id": intent.intent_id, "idempotency_key": key, "detail": detail},
             )
@@ -1165,9 +1185,7 @@ def _aware(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     if value.tzinfo is None:
-        from datetime import timezone
-
-        return value.replace(tzinfo=timezone.utc)
+        return value.replace(tzinfo=UTC)
     return value
 
 

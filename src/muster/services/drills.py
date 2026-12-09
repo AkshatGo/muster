@@ -84,9 +84,7 @@ ANONYMISED_CASES: tuple[dict[str, Any], ...] = (
 
 def cases_for(kind: DrillKind) -> tuple[dict[str, Any], ...]:
     """The anonymised cases that fit this drill kind."""
-    matching = tuple(
-        case for case in ANONYMISED_CASES if kind.value in case.get("kinds", ())
-    )
+    matching = tuple(case for case in ANONYMISED_CASES if kind.value in case.get("kinds", ()))
     return matching or ANONYMISED_CASES
 
 
@@ -271,7 +269,7 @@ class DrillService:
                 source_key=f"drill:{plan.drill.id}",
             )
         )
-        await EventEmitter(session, workspace_id).emit(
+        await EventEmitter(session, workspace_id, clock=self.clock).emit(
             WebhookEvent.CARD_CREATED,
             {
                 "amendment_id": model.id,
@@ -352,7 +350,7 @@ class DrillService:
                 drill_id=drill_id,
                 is_drill=True,
             )
-            await EventEmitter(session, workspace_id).emit(
+            await EventEmitter(session, workspace_id, clock=self.clock).emit(
                 WebhookEvent.DRILL_OUTCOME,
                 {
                     "drill_id": drill_id,
