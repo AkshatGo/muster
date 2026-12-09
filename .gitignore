@@ -16,3 +16,13 @@ htmlcov/
 muster-export.json
 eval-report.json
 node_modules/
+
+# Terraform working directories hold provider binaries, which are hundreds of
+# megabytes and are downloaded by `terraform init` rather than committed.
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+!example.tfvars
