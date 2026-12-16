@@ -62,6 +62,12 @@ worthless. Static rules ask nothing and miss almost everything. Reproduce it wit
 
 ### Everything on a laptop
 
+On Windows, install and start Docker Desktop with Linux containers, then run
+`setup.bat` once to build the services and seed the demo workspace. Save the API
+keys it prints. Run `launch.bat` to start the services and open the console on
+later visits. Both scripts support the host port environment variables below.
+Rerunning setup issues new demo API keys; launch does not seed again.
+
 ```bash
 docker compose -f deploy/docker-compose.yml up --build
 docker compose -f deploy/docker-compose.yml run --rm api seed
