@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -24,7 +25,7 @@ from fastapi import Request
 from muster.config import Settings
 from muster.core.models import Role
 from muster.errors import Forbidden, Unauthenticated
-from muster.journal.db import Database
+from muster.journal.db import Database, set_key_lookup, set_workspace
 from muster.journal.repo import WorkspaceRepo
 
 API_KEY_HEADER = "authorization"
@@ -76,25 +77,40 @@ def generate_key() -> str:
     return f"{KEY_PREFIX}{secrets.token_urlsafe(32)}"
 
 
-def sign_session(*, workspace_id: str, actor_id: str, roles: list[str], secret: str) -> str:
-    """A compact signed session value for the console. No server-side session store."""
-    body = f"{workspace_id}:{actor_id}:{','.join(sorted(roles))}"
-    signature = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()[:32]
+def sign_session(
+    *,
+    workspace_id: str,
+    actor_id: str,
+    roles: list[str],
+    secret: str,
+    ttl_seconds: int = 8 * 3600,
+    now: float | None = None,
+) -> str:
+    """A compact signed session value for the console. No server-side session store.
+
+    The expiry is inside the signed body, so a copied cookie stops working on time even
+    if the browser that held it never deletes it.
+    """
+    expires = int((now if now is not None else time.time()) + ttl_seconds)
+    body = f"{workspace_id}:{actor_id}:{','.join(sorted(roles))}:{expires}"
+    signature = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
     return f"{body}:{signature}"
 
 
-def read_session(value: str, *, secret: str) -> Principal | None:
+def read_session(value: str, *, secret: str, now: float | None = None) -> Principal | None:
     parts = value.rsplit(":", 1)
     if len(parts) != 2:
         return None
     body, signature = parts
-    expected = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()[:32]
+    expected = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, signature):
         return None
     pieces = body.split(":")
-    if len(pieces) != 3:
+    if len(pieces) != 4 or not pieces[3].isdigit():
         return None
-    workspace_id, actor_id, roles = pieces
+    workspace_id, actor_id, roles, expires = pieces
+    if int(expires) < (now if now is not None else time.time()):
+        return None
     return Principal(
         workspace_id=workspace_id,
         actor_id=actor_id,
@@ -150,24 +166,42 @@ class Authenticator:
             "no credentials: send an API key as a bearer token, or sign in to the console"
         )
 
+    async def from_api_key(self, token: str) -> Principal | None:
+        """Public for the console's key sign-in, which exchanges a key for a session."""
+        return await self._from_api_key(token)
+
     async def _from_api_key(self, token: str) -> Principal | None:
         digest = hash_key(token, pepper=self.settings.secret_key.get_secret_value())
         async with self.database.session() as session:
             repo = WorkspaceRepo(session)
+            # The one lookup that cannot know its tenant in advance: the key says which
+            # workspace it belongs to. Row-level security allows it through a read-only
+            # policy on api_keys alone (0006), switched on for this statement and off
+            # again before anything else runs, then the transaction is pinned to the
+            # key's own workspace.
+            await set_key_lookup(session, True)
             row = await repo.api_key_by_hash(digest)
+            await set_key_lookup(session, False)
             if row is None:
                 return None
+            await set_workspace(session, row.workspace_id)
             await repo.touch_api_key(row.id)
             roles = [row.role]
             team = "default"
+            actor_id = row.actor_id or f"key:{row.id}"
             if row.actor_id:
                 actor = await repo.actor(workspace_id=row.workspace_id, actor_id=row.actor_id)
                 if actor is not None:
                     roles = list((actor.roles or {}).get("roles", [])) or roles
                     team = actor.team
+                    # A person is their email everywhere -- console, SSO, Slack, API key --
+                    # so separation of duties compares like with like. Were a key to
+                    # act as "AC_..." while the console acts as the email, one person
+                    # could request a change with the key and approve it in the console.
+                    actor_id = actor.email
             return Principal(
                 workspace_id=row.workspace_id,
-                actor_id=row.actor_id or f"key:{row.id}",
+                actor_id=actor_id,
                 roles=roles,
                 kind="api_key",
                 key_id=row.id,
@@ -176,7 +210,7 @@ class Authenticator:
 
     async def _hydrate(self, principal: Principal) -> Principal:
         """Fill in team and canonical roles from the directory when the actor is known."""
-        async with self.database.session() as session:
+        async with self.database.session(principal.workspace_id) as session:
             repo = WorkspaceRepo(session)
             actor = await repo.actor_by_email(
                 workspace_id=principal.workspace_id, email=principal.actor_id

@@ -11,6 +11,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
+from muster.checkers import assess_card
 from muster.clock import SYSTEM_CLOCK, Clock
 from muster.core.amendments import (
     DecisionError,
@@ -54,10 +55,12 @@ class ReviewService:
         database: Database,
         policy: ReviewPolicy | None = None,
         clock: Clock = SYSTEM_CLOCK,
+        checker_mode: str = "heuristic",
     ) -> None:
         self.database = database
         self.policy = policy or ReviewPolicy()
         self.clock = clock
+        self.checker_mode = checker_mode
 
     async def queue(
         self,
@@ -99,7 +102,11 @@ class ReviewService:
     async def get(self, *, workspace_id: str, amendment_id: str) -> dict[str, Any]:
         async with self.database.read_session(workspace_id) as session:
             row = await AmendmentRepo(session, workspace_id).get(amendment_id)
-        return _card_json(row, now=self.clock.now())
+        card = _card_json(row, now=self.clock.now())
+        # Advice for the reviewer, computed from what the card already shows. It is the
+        # same for a drill as for real work, so it tells nobody which is which.
+        card["checker"] = assess_card(card, mode=self.checker_mode)
+        return card
 
     async def decide(
         self,

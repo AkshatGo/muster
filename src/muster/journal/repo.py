@@ -1452,7 +1452,18 @@ class WebhookRepo:
         """
         moment = now or utcnow()
         row = WebhookDelivery(
-            id=stable_id("WD", self.workspace_id, endpoint_id, event, moment),
+            # The payload is part of the id: two events of the same type to the same
+            # endpoint at the same instant (a burst of cards, a drill planted beside real
+            # work) are different deliveries, and a collision here would roll back the
+            # decision the event reports.
+            id=stable_id(
+                "WD",
+                self.workspace_id,
+                endpoint_id,
+                event,
+                moment,
+                digest("muster.webhook.v1", dict(payload), allow_floats=True),
+            ),
             workspace_id=self.workspace_id,
             endpoint_id=endpoint_id,
             event=event,

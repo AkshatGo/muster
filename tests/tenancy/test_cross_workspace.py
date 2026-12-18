@@ -230,3 +230,17 @@ async def test_every_tenant_table_is_declared(runtime: Any) -> None:
             assert name in TENANT_TABLES, f"{name} carries workspace_id but is not in TENANT_TABLES"
     for name in TENANT_TABLES:
         assert name in Base.metadata.tables
+
+
+async def test_an_admin_of_one_workspace_cannot_manage_another(api: AsyncClient) -> None:
+    """Admin somewhere is not admin everywhere: no adding yourself to another tenant."""
+    attempts = [
+        ("post", f"/v1/workspaces/{OTHER}/actors", {"email": "me@evil.test", "roles": ["admin"]}),
+        ("post", f"/v1/workspaces/{OTHER}/api-keys", {"name": "mine", "role": "admin"}),
+        ("get", f"/v1/workspaces/{OTHER}/actors", None),
+        ("delete", f"/v1/workspaces/{OTHER}/api-keys/AK_any", None),
+    ]
+    for method, path, body in attempts:
+        kwargs: dict[str, Any] = {"json": body} if body is not None else {}
+        response = await getattr(api, method)(path, **kwargs)
+        assert response.status_code == 403, (path, response.text)

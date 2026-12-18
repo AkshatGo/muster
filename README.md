@@ -101,6 +101,13 @@ muster seed                        # prints an API key
 muster serve
 ```
 
+### On Render
+
+`render.yaml` deploys the API, Postgres and Key Value from this repository. Set
+`MUSTER_BOOTSTRAP_WORKSPACE`, `MUSTER_BOOTSTRAP_ADMIN_EMAIL` and
+`MUSTER_BOOTSTRAP_ADMIN_KEY` (any `msk_` value of 32+ characters you generate), then sign
+in to `/console` with that key. See [docs/deploy.md](docs/deploy.md).
+
 ### In Kubernetes
 
 ```bash
@@ -239,21 +246,30 @@ MUSTER_TEST_POSTGRES_URL=postgresql+asyncpg://muster:muster@localhost:5432/muste
 | [docs/drills.md](docs/drills.md) | how drills are built, why catch rates carry ranges, what steering does |
 | [docs/evaluation.md](docs/evaluation.md) | the harness, the corpora, the gates, how to add an attack |
 | [docs/api.md](docs/api.md) | every endpoint, with the refusal codes an agent should expect |
+| [docs/integrations.md](docs/integrations.md) | Stripe, Shopify and ERP connectors, Slack and Teams approvals, SSO, the checker |
+| [docs/deploy.md](docs/deploy.md) | one-click Render deploy, first-boot bootstrap, hosted Postgres without roles |
 | [docs/runbooks/](docs/runbooks/) | decision path down, replica lag, stuck work orders, reconciliation mismatch |
 
 ## Honest limits
 
-- **Phase 1 scope.** Record sources are pluggable, and the repository ships the
-  interface plus a static fetcher; Shopify, Stripe and ERP connectors are not written.
-- **Chat approvals.** The console and the HTTP API carry card decisions. The Slack and
-  Teams apps in the specification are not built; the webhook payloads they would use
-  are.
-- **The AI checker is measured, not supplied.** Muster scores whatever classifier a
-  customer plugs in, on the same drills as the rules and the people. No classifier ships
-  in the box.
+- **Connectors read; they do not write.** Stripe, Shopify and any JSON-over-HTTP ERP are
+  read to build work orders. Actions still go out through your own tools behind the
+  action plug. Shopify uses the Admin REST API; its GraphQL-only resources (returns as
+  first-class objects) are reached through an ERP-style endpoint of your own.
+- **Teams decides in the console.** Slack cards carry Approve and Reject buttons that
+  decide in place. A Teams Workflows webhook cannot call back, so Teams cards carry the
+  facts and an "Open to decide" link to the console, under the reviewer's own sign-in.
+- **The built-in checker is a floor, not a ceiling.** It is deterministic and explains
+  every flag; with `MUSTER_CHECKER=model` a model adds a second opinion that can raise
+  risk but never lower it. It advises reviewers; blocking on it is a steering decision
+  earned from measured catch rates. A stronger classifier still plugs in the same way.
 - **Downstreams without idempotency keys.** Where a system supports neither keys nor a
   lookup, a timeout cannot be resolved by asking, so Muster refuses to re-run and hands
   the case to a person. That window is real and documented rather than papered over.
+- **Free-tier hosting is for demos.** The Render blueprint runs on free plans with the
+  worker inside the API process. A free service sleeps when idle and its worker loops
+  sleep with it, and Render's free Postgres expires after 30 days. Production moves the
+  plans up and runs `muster worker` as its own service.
 - **"Audit-ready", not "compliant."** Drill logs, catch rates and bound approval records
   are evidence that oversight is tested and working. SOC 2 Type II and ISO 27001 are
   targets, not current state.

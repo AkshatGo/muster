@@ -7,14 +7,17 @@ decide which surfaces a given process exposes.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 
 from muster.api.auth import Authenticator
 from muster.api.deps import Runtime, build_runtime
@@ -56,9 +59,22 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
             provider=settings.model_provider,
             tools=built.registry.names(),
         )
+        worker_task: asyncio.Task[None] | None = None
+        worker: Any = None
+        if settings.embedded_worker:
+            from muster.worker.loops import Worker
+
+            worker = Worker(runtime=built)
+            worker_task = asyncio.create_task(worker.run())
+            logger.info("embedded worker started")
         try:
             yield
         finally:
+            if worker is not None and worker_task is not None:
+                worker.stop()
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(worker_task, timeout=10)
+                await worker.aclose()
             if runtime is None:
                 await built.aclose()
 
@@ -111,6 +127,18 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
             path=request.url.path,
             details=exc.details,
         )
+        if (
+            exc.http_status == 401
+            and request.method == "GET"
+            and request.url.path.startswith("/console")
+            and not request.url.path.startswith("/console/login")
+        ):
+            # A person in a browser, not an API client: send them to sign in. A failed
+            # SSO round trip says why, so they are not left guessing.
+            target = "/console/login"
+            if request.url.path.startswith("/console/oidc"):
+                target += "?" + urlencode({"error": exc.message[:200]})
+            return RedirectResponse(url=target, status_code=303)  # type: ignore[return-value]
         return JSONResponse(status_code=exc.http_status, content=exc.to_dict())
 
     @app.get("/healthz", include_in_schema=False)
@@ -168,6 +196,10 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
     app.include_router(steering.router)
     app.include_router(webhooks.router)
     app.include_router(workspaces.router)
+
+    from muster.api.routes import integrations
+
+    app.include_router(integrations.router)
 
     if settings.console_enabled:
         from muster.console.routes import router as console_router

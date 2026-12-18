@@ -57,6 +57,9 @@ class Runtime:
 
     async def aclose(self) -> None:
         await self.model_plug.aclose()
+        closer = getattr(self.fetcher, "aclose", None)
+        if closer is not None:
+            await closer()
         if self.redis is not None:
             await self.redis.aclose()
         await self.database.dispose()
@@ -122,7 +125,10 @@ def build_runtime(
         clock=clock,
     )
     recovery = Recovery(database=database, registry=registry, clock=clock)
-    fetcher = fetcher or SeededRecordFetcher(database)
+    if fetcher is None:
+        from muster.connectors.routing import ConnectorRecordFetcher
+
+        fetcher = ConnectorRecordFetcher(settings=settings, fallback=SeededRecordFetcher(database))
 
     return Runtime(
         settings=settings,
@@ -135,7 +141,12 @@ def build_runtime(
         model_plug=model_plug,
         recovery=recovery,
         work_orders=WorkOrderService(database=database, fetcher=fetcher, clock=clock),
-        review=ReviewService(database=database, policy=review_policy, clock=clock),
+        review=ReviewService(
+            database=database,
+            policy=review_policy,
+            clock=clock,
+            checker_mode=settings.checker,
+        ),
         drills=DrillService(
             database=database,
             registry=registry,

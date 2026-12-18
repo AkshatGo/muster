@@ -144,6 +144,15 @@ class Database:
                 await session.close()
 
 
+async def set_key_lookup(session: AsyncSession, enabled: bool) -> None:
+    """Open or close the read-only window that lets an API key be found by its hash."""
+    if session.bind is not None and session.bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT set_config('muster.key_lookup', :value, true)"),
+            {"value": "on" if enabled else ""},
+        )
+
+
 async def set_workspace(session: AsyncSession, workspace_id: str) -> None:
     """Pin the tenant for the rest of this transaction (drives Postgres RLS)."""
     if session.bind is not None and session.bind.dialect.name == "postgresql":

@@ -74,6 +74,59 @@ class Settings(BaseSettings):
     metrics_enabled: bool = True
     otel_exporter_endpoint: str | None = None
 
+    # Where people reach this deployment, used for links in chat messages and as the
+    # default SSO redirect. No trailing slash.
+    public_url: str | None = None
+    # Run the worker loops inside the API process. For single-process deployments (a
+    # free-tier host, a demo box); a real deployment runs `muster worker` separately.
+    embedded_worker: bool = False
+    session_ttl: timedelta = timedelta(hours=8)
+    oidc_redirect_url: str | None = None
+    oidc_scopes: str = "openid email profile"
+
+    # First boot without a shell (see muster.bootstrap).
+    bootstrap_workspace: str | None = None
+    bootstrap_admin_email: str | None = None
+    bootstrap_admin_key: SecretStr | None = None
+    bootstrap_agent_key: SecretStr | None = None
+    seed_demo: bool = False
+
+    # Record-source connectors. Each is used only by sources whose `system` names it.
+    stripe_api_key: SecretStr | None = None
+    stripe_api_base: str = "https://api.stripe.com"
+    shopify_shop_domain: str | None = None
+    shopify_access_token: SecretStr | None = None
+    shopify_api_version: str = "2025-01"
+    erp_base_url: str | None = None
+    erp_api_key: SecretStr | None = None
+    erp_auth_header: str = "authorization"
+    erp_auth_scheme: str = "Bearer"
+    connector_timeout_seconds: float = 15.0
+    connector_max_pages: int = 10
+
+    # Chat approvals.
+    slack_bot_token: SecretStr | None = None
+    slack_signing_secret: SecretStr | None = None
+    slack_team_id: str | None = None
+    slack_api_base: str = "https://slack.com/api"
+
+    # The built-in AI checker: "heuristic" ships in the box and needs nothing; "model"
+    # also asks the configured model provider for a second opinion; "off" disables it.
+    checker: Literal["heuristic", "model", "off"] = "heuristic"
+
+    @field_validator("database_url")
+    @classmethod
+    def _async_driver(cls, value: str) -> str:
+        """Accept the plain URLs hosting providers hand out (postgres://, postgresql://).
+
+        The journal is accessed through asyncpg, so a URL without a driver is rewritten
+        rather than failing at the first query with an unhelpful import error.
+        """
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+asyncpg://" + value[len(prefix) :]
+        return value
+
     @field_validator("drill_rate", "drill_warmup_rate")
     @classmethod
     def _rate_range(cls, value: float) -> float:
@@ -104,6 +157,10 @@ class Settings(BaseSettings):
             problems.append("sqlite is not a production database for the journal")
         if self.docs_enabled:
             problems.append("docs_enabled exposes the schema publicly; disable it")
+        if self.slack_bot_token and not self.slack_signing_secret:
+            problems.append("slack_bot_token is set without slack_signing_secret")
+        if self.oidc_issuer and not (self.oidc_client_id and self.oidc_client_secret):
+            problems.append("oidc_issuer is set without oidc_client_id and oidc_client_secret")
         return problems
 
 

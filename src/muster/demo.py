@@ -132,7 +132,7 @@ async def seed(
 ) -> dict[str, Any]:
     """Create the workspace, the people, the record source and the records."""
     moment = now or runtime.clock.now()
-    async with runtime.database.session() as session:
+    async with runtime.database.session(workspace_id) as session:
         workspaces = WorkspaceRepo(session)
         await workspaces.ensure(workspace_id=workspace_id, name="Demo workspace")
         await workspaces.add_actor(

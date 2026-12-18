@@ -32,6 +32,17 @@
   </table>
 </div>
 
+{% if card.checker and card.checker.findings %}
+<h2>Checker</h2>
+<div class="panel">
+  <p style="margin:0 0 .5rem"><span class="pill {{ 'stop' if card.checker.risk == 'high' else '' }}">{{ card.checker.risk }} risk</span>
+  <span class="muted">advice only — your decision is what counts</span></p>
+  <ul style="margin:0">
+  {% for finding in card.checker.findings %}<li>{{ finding.reason }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
 {% if card.quoted_text %}
 <h2>What was said</h2>
 {% for quote in card.quoted_text %}

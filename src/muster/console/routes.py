@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import hmac
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from muster.api.auth import SESSION_COOKIE, Principal, read_session, sign_session
 from muster.api.deps import Runtime, get_runtime
+from muster.console import oidc
 from muster.core.models import Role
 from muster.errors import MusterError, Unauthenticated
 from muster.journal.repo import WorkspaceRepo
@@ -41,7 +44,9 @@ async def login_form(request: Request) -> HTMLResponse:
         name="login.html",
         context={
             "oidc": bool(runtime.settings.oidc_issuer),
-            "dev": runtime.settings.dev_auth_enabled,
+            "dev": runtime.settings.dev_auth_enabled and not runtime.settings.is_production,
+            "workspace": request.query_params.get("workspace", "demo"),
+            "error": request.query_params.get("error", "")[:200],
             "issuer": runtime.settings.oidc_issuer,
         },
     )
@@ -61,15 +66,23 @@ async def login(
     runtime = get_runtime(request)
     if not runtime.settings.dev_auth_enabled or runtime.settings.is_production:
         raise Unauthenticated("password-less sign-in is disabled; use SSO")
-    async with runtime.database.session() as session:
+    async with runtime.database.session(workspace_id) as session:
         repo = WorkspaceRepo(session)
         actor = await repo.actor_by_email(workspace_id=workspace_id, email=email)
         roles = list((actor.roles or {}).get("roles", [])) if actor else ["reviewer"]
+    return _signed_in(runtime, workspace_id=workspace_id, actor_id=email, roles=roles)
+
+
+def _signed_in(
+    runtime: Runtime, *, workspace_id: str, actor_id: str, roles: list[str]
+) -> RedirectResponse:
+    settings = runtime.settings
     value = sign_session(
         workspace_id=workspace_id,
-        actor_id=email,
+        actor_id=actor_id,
         roles=roles,
-        secret=runtime.settings.secret_key.get_secret_value(),
+        secret=settings.secret_key.get_secret_value(),
+        ttl_seconds=int(settings.session_ttl.total_seconds()),
     )
     response = RedirectResponse(url="/console", status_code=303)
     response.set_cookie(
@@ -77,9 +90,85 @@ async def login(
         value,
         httponly=True,
         samesite="lax",
-        secure=runtime.settings.is_production,
-        max_age=8 * 3600,
+        secure=settings.is_production or bool((settings.public_url or "").startswith("https")),
+        max_age=int(settings.session_ttl.total_seconds()),
     )
+    return response
+
+
+@router.post("/login/key")
+async def login_with_key(request: Request, api_key: str = Form(...)) -> RedirectResponse:
+    """Exchange a person's own API key for a console session.
+
+    Allowed in production: the key is already a credential for exactly this person and
+    these roles, and it is checked the same way an API call's would be. Agent keys are
+    refused, because the console is where people decide, not where agents do.
+    """
+    runtime = get_runtime(request)
+    authenticator = request.app.state.authenticator
+    principal = await authenticator.from_api_key(api_key.strip())
+    if principal is None:
+        raise Unauthenticated("that API key is not recognised or has been revoked")
+    if principal.roles == [Role.AGENT.value] or principal.actor_id.startswith("key:"):
+        raise Unauthenticated("agent keys cannot sign in to the console")
+    return _signed_in(
+        runtime,
+        workspace_id=principal.workspace_id,
+        actor_id=principal.actor_id,
+        roles=list(principal.roles),
+    )
+
+
+@router.get("/oidc/start")
+async def oidc_start(request: Request, workspace: str = "demo") -> RedirectResponse:
+    runtime = get_runtime(request)
+    settings = runtime.settings
+    async with httpx.AsyncClient() as client:
+        config = await oidc.discover(settings, client)
+    url, pending = oidc.start(settings, config, workspace_id=workspace.strip())
+    response = RedirectResponse(url=url, status_code=303)
+    response.set_cookie(
+        oidc.STATE_COOKIE,
+        oidc.pack(pending, secret=settings.secret_key.get_secret_value()),
+        httponly=True,
+        samesite="lax",
+        secure=settings.is_production or bool((settings.public_url or "").startswith("https")),
+        max_age=oidc.STATE_TTL_SECONDS,
+        path="/console/oidc",
+    )
+    return response
+
+
+@router.get("/oidc/callback")
+async def oidc_callback(
+    request: Request, code: str = "", state: str = "", error: str = ""
+) -> RedirectResponse:
+    runtime = get_runtime(request)
+    settings = runtime.settings
+    if error:
+        raise Unauthenticated(f"the identity provider declined the sign-in: {error[:100]}")
+    cookie = request.cookies.get(oidc.STATE_COOKIE, "")
+    pending = oidc.unpack(cookie, secret=settings.secret_key.get_secret_value())
+    if not code or not hmac.compare_digest(state, pending.state):
+        raise Unauthenticated("the sign-in response does not match this browser; start again")
+    async with httpx.AsyncClient() as client:
+        config = await oidc.discover(settings, client)
+        email = await oidc.finish(settings, config, client, code=code, pending=pending)
+    async with runtime.database.session(pending.workspace_id) as session:
+        actor = await WorkspaceRepo(session).actor_by_email(
+            workspace_id=pending.workspace_id, email=email
+        )
+    if actor is None:
+        raise Unauthenticated(
+            f"{email} is not a member of workspace {pending.workspace_id}; ask an admin"
+        )
+    response = _signed_in(
+        runtime,
+        workspace_id=pending.workspace_id,
+        actor_id=actor.email,
+        roles=list((actor.roles or {}).get("roles", [])),
+    )
+    response.delete_cookie(oidc.STATE_COOKIE, path="/console/oidc")
     return response
 
 

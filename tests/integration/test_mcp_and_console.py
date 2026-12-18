@@ -123,8 +123,15 @@ async def test_mcp_handles_a_batch(api: AsyncClient) -> None:
 
 async def test_the_console_requires_a_session(api: AsyncClient) -> None:
     # The dev headers authenticate the API, but the console needs its own session.
+    # A browser without one is sent to sign in, rather than shown an API error.
     response = await api.get("/console", headers={"authorization": ""})
-    assert response.status_code == 401
+    assert response.status_code == 303
+    assert response.headers["location"] == "/console/login"
+    # Anything that is not a page load still gets the typed refusal.
+    refused = await api.post(
+        "/console/cards/AM_x/decide", data={"decision": "approve"}, headers={"authorization": ""}
+    )
+    assert refused.status_code == 401
 
 
 async def test_the_console_signs_in_and_renders_the_screens(api: AsyncClient) -> None:

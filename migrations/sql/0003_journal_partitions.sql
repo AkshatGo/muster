@@ -101,8 +101,8 @@ BEGIN
         'CREATE TABLE %I PARTITION OF journal FOR VALUES FROM (%L) TO (%L)',
         name, start_at, end_at
     );
-    EXECUTE format('GRANT SELECT, INSERT ON %I TO muster_app', name);
-    EXECUTE format('GRANT SELECT ON %I TO muster_readonly', name);
+    PERFORM muster_grant_if_role(format('GRANT SELECT, INSERT ON %I TO muster_app', name), 'muster_app');
+    PERFORM muster_grant_if_role(format('GRANT SELECT ON %I TO muster_readonly', name), 'muster_readonly');
     RETURN name;
 END
 $$;
@@ -171,6 +171,8 @@ DROP POLICY IF EXISTS tenant_isolation ON journal;
 CREATE POLICY tenant_isolation ON journal
     USING (workspace_id = muster_current_workspace())
     WITH CHECK (workspace_id = muster_current_workspace());
-GRANT SELECT, INSERT ON journal TO muster_app;
-GRANT SELECT ON journal TO muster_readonly;
-GRANT UPDATE (payload, redacted_at) ON journal TO muster_migrator;
+SELECT muster_grant_if_role('GRANT SELECT, INSERT ON journal TO muster_app', 'muster_app');
+SELECT muster_grant_if_role('GRANT SELECT ON journal TO muster_readonly', 'muster_readonly');
+SELECT muster_grant_if_role(
+    'GRANT UPDATE (payload, redacted_at) ON journal TO muster_migrator', 'muster_migrator'
+);

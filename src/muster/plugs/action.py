@@ -711,7 +711,8 @@ class ActionPlug:
                 "amount": str(card.diff.amount) if card.diff.amount is not None else None,
                 "required_approvals": card.required_approvals,
                 "expires_at": card.expires_at.isoformat() if card.expires_at else None,
-                "is_drill": card.is_drill,
+                # Deliberately no is_drill: a drill card's webhook omits it, so its mere
+                # presence here would tell a receiver which cards are real.
             },
         )
 

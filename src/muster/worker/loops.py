@@ -13,6 +13,7 @@ import httpx
 
 from muster.api.deps import Runtime, build_runtime
 from muster.core.canonical import canonical_json
+from muster.errors import MusterError, NotFound
 from muster.journal.chain import EntryType
 from muster.journal.repo import JournalRepo, TaskRepo, WebhookRepo, WorkspaceRepo
 from muster.logging import configure, get_logger
@@ -174,23 +175,16 @@ class Worker:
                     timestamp = str(int(self.runtime.clock.now().timestamp()))
                     signature = sign_payload(secret=endpoint.secret, timestamp=timestamp, body=body)
                     attempts = delivery.attempts + 1
-                    try:
-                        response = await client.post(
-                            endpoint.url,
-                            content=body,
-                            headers={
-                                "content-type": "application/json",
-                                SIGNATURE_HEADER: signature,
-                                TIMESTAMP_HEADER: timestamp,
-                                EVENT_HEADER: delivery.event,
-                            },
-                            timeout=self.config.webhook_timeout,
-                        )
-                        ok = response.status_code < 300
-                        error = None if ok else f"HTTP {response.status_code}"
-                    except httpx.HTTPError as exc:
-                        ok = False
-                        error = str(exc)[:300]
+                    ok, error = await self._send(
+                        client,
+                        workspace_id=workspace_id,
+                        url=endpoint.url,
+                        event=delivery.event,
+                        payload=delivery.payload,
+                        body=body,
+                        signature=signature,
+                        timestamp=timestamp,
+                    )
 
                     if ok:
                         await repo.mark(
@@ -224,6 +218,102 @@ class Worker:
                     )
                     WEBHOOK_DELIVERIES.labels("retry").inc()
         return delivered
+
+    async def _send(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        workspace_id: str,
+        url: str,
+        event: str,
+        payload: dict[str, Any],
+        body: str,
+        signature: str,
+        timestamp: str,
+    ) -> tuple[bool, str | None]:
+        """One delivery attempt to an HTTPS endpoint, a Slack channel or a Teams flow."""
+        try:
+            if url.startswith("slack:"):
+                await self._send_slack(workspace_id, url.removeprefix("slack:"), event, payload)
+                return True, None
+            if url.startswith("teams+"):
+                content = await self._teams_content(workspace_id, event, payload)
+                response = await client.post(
+                    url.removeprefix("teams+"), json=content, timeout=self.config.webhook_timeout
+                )
+            else:
+                response = await client.post(
+                    url,
+                    content=body,
+                    headers={
+                        "content-type": "application/json",
+                        SIGNATURE_HEADER: signature,
+                        TIMESTAMP_HEADER: timestamp,
+                        EVENT_HEADER: event,
+                    },
+                    timeout=self.config.webhook_timeout,
+                )
+        except (httpx.HTTPError, MusterError) as exc:
+            return False, str(exc)[:300]
+        if response.status_code < 300:
+            return True, None
+        return False, f"HTTP {response.status_code}"
+
+    async def _card_for(self, workspace_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+        amendment_id = (payload.get("data") or {}).get("amendment_id")
+        if not amendment_id:
+            return None
+        try:
+            return await self.runtime.review.get(
+                workspace_id=workspace_id, amendment_id=str(amendment_id)
+            )
+        except NotFound:
+            return None
+
+    async def _send_slack(
+        self, workspace_id: str, channel: str, event: str, payload: dict[str, Any]
+    ) -> None:
+        from muster.chatops.slack import SlackClient, SlackError, card_blocks, escape
+
+        settings = self.runtime.settings
+        if not settings.slack_bot_token:
+            raise SlackError(
+                "a slack: endpoint is registered but MUSTER_SLACK_BOT_TOKEN is not set"
+            )
+        slack = SlackClient(
+            token=settings.slack_bot_token.get_secret_value(), base_url=settings.slack_api_base
+        )
+        try:
+            card = await self._card_for(workspace_id, payload) if event == "card.created" else None
+            if card is not None and card.get("status") == "PENDING":
+                message: dict[str, Any] = {
+                    "channel": channel,
+                    "text": f"Card awaiting review: {card.get('summary')}",
+                    "blocks": card_blocks(
+                        card, workspace_id=workspace_id, public_url=settings.public_url
+                    ),
+                    "unfurl_links": False,
+                }
+            else:
+                data = payload.get("data") or {}
+                parts = [f"*{escape(event)}*"]
+                for key in ("amendment_id", "status", "decided_by", "work_order_id", "summary"):
+                    if data.get(key):
+                        parts.append(f"{key.replace('_', ' ')}: `{escape(data[key])}`")
+                message = {"channel": channel, "text": " · ".join(parts), "unfurl_links": False}
+            await slack.call("chat.postMessage", message)
+        finally:
+            await slack.aclose()
+
+    async def _teams_content(
+        self, workspace_id: str, event: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        from muster.chatops.teams import adaptive_card, event_card
+
+        card = await self._card_for(workspace_id, payload) if event == "card.created" else None
+        if card is not None:
+            return adaptive_card(card, public_url=self.runtime.settings.public_url)
+        return event_card(event, payload.get("data") or {})
 
     async def plant_scheduled_drills(self, *, per_workspace: int = 1) -> int:
         """Keep drills flowing even on a quiet day, so a check is never unmeasured."""

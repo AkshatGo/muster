@@ -13,6 +13,7 @@ from fastapi import APIRouter
 from muster.api.auth import generate_key, hash_key
 from muster.api.deps import PrincipalDep, RuntimeDep
 from muster.api.schemas import CreateActorRequest, CreateApiKeyRequest, CreateWorkspaceRequest
+from muster.errors import Forbidden
 from muster.journal.repo import WorkspaceRepo
 
 router = APIRouter(prefix="/v1/workspaces", tags=["workspaces"])
@@ -38,7 +39,8 @@ async def create_actor(
     principal: PrincipalDep,
 ) -> dict[str, Any]:
     principal.require("admin")
-    async with runtime.database.session() as session:
+    _same_workspace(principal, workspace_id)
+    async with runtime.database.session(workspace_id) as session:
         actor = await WorkspaceRepo(session).add_actor(
             workspace_id=workspace_id,
             email=body.email,
@@ -59,7 +61,8 @@ async def list_actors(
     workspace_id: str, runtime: RuntimeDep, principal: PrincipalDep
 ) -> dict[str, Any]:
     principal.require("admin", "signer")
-    async with runtime.database.read_session() as session:
+    _same_workspace(principal, workspace_id)
+    async with runtime.database.read_session(workspace_id) as session:
         actors = await WorkspaceRepo(session).actors(workspace_id=workspace_id)
     return {
         "actors": [
@@ -85,7 +88,8 @@ async def create_api_key(
     principal.require("admin")
     raw = generate_key()
     digest = hash_key(raw, pepper=runtime.settings.secret_key.get_secret_value())
-    async with runtime.database.session() as session:
+    _same_workspace(principal, workspace_id)
+    async with runtime.database.session(workspace_id) as session:
         repo = WorkspaceRepo(session)
         actor_id = None
         if body.actor_email:
@@ -111,7 +115,8 @@ async def revoke_api_key(
     workspace_id: str, key_id: str, runtime: RuntimeDep, principal: PrincipalDep
 ) -> dict[str, Any]:
     principal.require("admin")
-    async with runtime.database.session() as session:
+    _same_workspace(principal, workspace_id)
+    async with runtime.database.session(workspace_id) as session:
         await WorkspaceRepo(session).revoke_api_key(workspace_id=workspace_id, key_id=key_id)
     return {"key_id": key_id, "revoked": True}
 
@@ -121,3 +126,13 @@ async def whoami(principal: PrincipalDep) -> dict[str, Any]:
     """Who the caller is and what they may do, as Muster sees them."""
     identity: dict[str, Any] = principal.as_dict()
     return identity
+
+
+def _same_workspace(principal: Any, workspace_id: str) -> None:
+    """Admin of *this* workspace. Being admin somewhere is not authority everywhere: without
+    this, an admin of one tenant could add themselves to another and issue its keys."""
+    if principal.workspace_id != workspace_id:
+        raise Forbidden(
+            "you can only manage the workspace you are signed in to",
+            workspace_id=workspace_id,
+        )

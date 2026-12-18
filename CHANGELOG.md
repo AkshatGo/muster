@@ -39,8 +39,51 @@ Both are documented at the code and in `docs/`:
 2. The line is **reserved in the same transaction as the INTENT**, rather than after
    COMMIT, which makes "effects never exceed consumed lines" true at every crash point.
 
-### Not built
+### Integrations
 
-Record-source connectors (Shopify, Stripe, ERP), the Slack and Teams apps, and any
-shipped AI checker. Interfaces and webhook payloads for all three are in place. See
-"Honest limits" in the README.
+- **Record-source connectors** for Stripe, Shopify (Admin REST) and any JSON-over-HTTP
+  ERP, chosen by a source's query (`stripe:charges?status=succeeded`). Amounts arrive in
+  major units, timestamps timezone-aware, and anything a person typed is filed under
+  `free_text`, which a field mapping is now refused outright from reading.
+- **Slack approvals**: cards posted with Approve and Reject buttons, decided in place
+  through the same service call as the console. Requests are signature-checked, pinned
+  to one Slack workspace, and the decider is the Slack user's verified email looked up
+  in the Muster directory -- being in the channel is not authority.
+- **Teams cards** as Adaptive Cards through a Workflows webhook, with a link to decide
+  in the console.
+- **A built-in AI checker** on every card and at `POST /v1/checker:assess`: hidden
+  instructions in quoted text, changed payees, amounts above the record, uncovered
+  actions, look-alike targets, bursts. An optional model second opinion can only raise
+  the risk.
+- **Console sign-in for production**: OpenID Connect with PKCE (the SSO button pointed
+  at a route that did not exist), and sign-in with a person's own API key. Sessions now
+  carry a signed expiry. A browser without a session is sent to sign in.
+- **Render deployment**: `render.yaml`, `muster start` (migrate, bootstrap, serve), a
+  first-boot bootstrap from secrets, `$PORT` and forwarded headers, and plain
+  `postgres://` URLs accepted.
+
+### Fixed
+
+- **Drill cards were distinguishable by webhook.** A real card's `card.created`
+  carried `is_drill: false` and an `expires_at` that a drill card's did not, so any
+  receiver could tell drills from real work by the payload's shape. Both now carry
+  exactly the same keys.
+- **Separation of duties could be sidestepped across channels.** An API key acted as
+  its actor id while the console acted as the email, so one person could request with a
+  key and approve in the console. A person is now their email everywhere.
+- **An admin of one workspace could manage another's people and keys** through the
+  `/v1/workspaces/{id}/...` routes. They are now limited to the caller's own workspace.
+- **Row-level security was only ever exercised by a superuser**, which bypasses it.
+  Under a real non-bypassing role, API-key authentication found nothing and seeding
+  failed. Every session now carries its workspace, and key lookup has a narrow,
+  read-only policy (0006).
+- **Hosted Postgres could not be migrated.** 0002 created roles, which managed tiers
+  forbid. Role-dependent grants are now skipped where roles cannot be made, FORCE RLS
+  still binds the owner, and 0005 makes the journal append-only with a trigger that
+  holds for any role. Existing installs: `muster migrate --rerun 0002_rls.sql --rerun
+  0003_journal_partitions.sql`.
+- **Two events at the same instant to the same endpoint collided** on their delivery
+  id, rolling back the decision they reported. The payload is now part of the id.
+- **An ERP whose next-page link repeated** would be paged until the page limit.
+- **Webhook destinations** are restricted to `https://`, `teams+https://` and
+  `slack:<channel>`, closing requests to internal addresses.

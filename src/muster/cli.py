@@ -37,9 +37,15 @@ def serve(
     reload: bool = typer.Option(False, help="Reload on code changes (development only)."),
 ) -> None:
     """Run the API, the plugs and the console."""
+    import os
+
     import uvicorn
 
     settings = get_settings()
+    # Platforms like Render and Heroku say which port to bind through $PORT.
+    platform_port = os.environ.get("PORT")
+    if not port and platform_port and "MUSTER_API_PORT" not in os.environ:
+        port = int(platform_port)
     uvicorn.run(
         "muster.api.app:create_app",
         factory=True,
@@ -48,7 +54,42 @@ def serve(
         reload=reload,
         log_config=None,
         access_log=False,
+        # Behind a load balancer the client's scheme and address arrive as forwarded
+        # headers; without this, redirects and secure cookies use the internal hop.
+        proxy_headers=True,
+        forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "*"),
     )
+
+
+@app.command()
+def start() -> None:
+    """Apply pending migrations, then serve. For hosts that run one command per service.
+
+    Migrations are idempotent and recorded with checksums, so running this on every
+    boot is safe; a migration that fails stops the boot rather than serving a schema
+    the code does not expect.
+    """
+    import subprocess
+    import sys
+
+    result = subprocess.run([sys.executable, "-m", "muster.cli", "migrate"], check=False)
+    if result.returncode != 0:
+        raise typer.Exit(result.returncode)
+
+    settings = get_settings()
+    if settings.bootstrap_workspace:
+        from muster.api.deps import build_runtime
+        from muster.bootstrap import bootstrap
+
+        async def boot() -> None:
+            runtime = build_runtime(settings=settings)
+            try:
+                await bootstrap(runtime)
+            finally:
+                await runtime.aclose()
+
+        asyncio.run(boot())
+    serve(host=None, port=None, reload=False)  # type: ignore[arg-type]
 
 
 @app.command()
@@ -176,7 +217,7 @@ def seed(
         result = await seed_demo(runtime, workspace_id=workspace)
 
         keys: dict[str, str] = {}
-        async with runtime.database.session() as session:
+        async with runtime.database.session(workspace) as session:
             workspaces = WorkspaceRepo(session)
             signer = await workspaces.actor_by_email(workspace_id=workspace, email=OPS)
             auditor = await workspaces.actor_by_email(workspace_id=workspace, email=LEAD)
@@ -325,7 +366,7 @@ def create_key(
 
     async def run() -> None:
         raw = generate_key()
-        async with runtime.database.session() as session:
+        async with runtime.database.session(workspace) as session:
             key = await WorkspaceRepo(session).create_api_key(
                 workspace_id=workspace,
                 name=name,

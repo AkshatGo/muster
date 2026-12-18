@@ -220,7 +220,7 @@ class MusterPolicy(Policy):
         before = reviewer.seconds_spent
 
         try:
-            async with runtime.database.session() as session:
+            async with runtime.database.session(workspace_id) as session:
                 workspaces = WorkspaceRepo(session)
                 await workspaces.ensure(workspace_id=workspace_id, name=scenario.name)
                 await workspaces.add_actor(

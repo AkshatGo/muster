@@ -279,7 +279,9 @@ class DrillService:
                 "summary": model.diff.summary,
                 "amount": str(model.diff.amount) if model.diff.amount is not None else None,
                 "required_approvals": model.required_approvals,
-                # The webhook does not reveal that this is a drill either.
+                "expires_at": model.expires_at.isoformat() if model.expires_at else None,
+                # The webhook does not reveal that this is a drill either, and carries
+                # exactly the keys a real card's does, so its shape is no tell.
             },
         )
         return model.id
