@@ -57,6 +57,17 @@ services:
         value: "true"
       - key: MUSTER_DATABASE_POOL_SIZE
         value: "5"
+      # First boot (see docs/deploy.md). Supplied at deploy time, never committed.
+      - key: MUSTER_BOOTSTRAP_WORKSPACE
+        sync: false
+      - key: MUSTER_BOOTSTRAP_ADMIN_EMAIL
+        sync: false
+      - key: MUSTER_BOOTSTRAP_ADMIN_KEY
+        sync: false
+      - key: MUSTER_BOOTSTRAP_AGENT_KEY
+        sync: false
+      - key: MUSTER_SEED_DEMO
+        value: "true"
       # Set these in the dashboard as you connect each system:
       # MUSTER_PUBLIC_URL, MUSTER_STRIPE_API_KEY, MUSTER_SHOPIFY_SHOP_DOMAIN,
       # MUSTER_SHOPIFY_ACCESS_TOKEN, MUSTER_ERP_BASE_URL, MUSTER_ERP_API_KEY,
