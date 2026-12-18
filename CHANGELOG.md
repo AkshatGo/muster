@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-18
 
 The open core from Phase 1 of the specification, plus the drills and scoreboard that
 Phase 2 depends on.
