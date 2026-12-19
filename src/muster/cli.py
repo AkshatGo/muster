@@ -63,32 +63,20 @@ def serve(
 
 @app.command()
 def start() -> None:
-    """Apply pending migrations, then serve. For hosts that run one command per service.
+    """Serve, applying pending migrations and the bootstrap as the process starts.
 
-    Migrations are idempotent and recorded with checksums, so running this on every
-    boot is safe; a migration that fails stops the boot rather than serving a schema
-    the code does not expect.
+    The port opens first; requests wait until migrations and the bootstrap finish.
+    Both are idempotent, so running this on every boot is safe. If a migration fails,
+    every request is refused with 503 and /readyz says why, so a deploy never goes
+    live on a schema the code does not expect.
     """
-    import subprocess
-    import sys
+    import os
 
-    result = subprocess.run([sys.executable, "-m", "muster.cli", "migrate"], check=False)
-    if result.returncode != 0:
-        raise typer.Exit(result.returncode)
-
-    settings = get_settings()
-    if settings.bootstrap_workspace:
-        from muster.api.deps import build_runtime
-        from muster.bootstrap import bootstrap
-
-        async def boot() -> None:
-            runtime = build_runtime(settings=settings)
-            try:
-                await bootstrap(runtime)
-            finally:
-                await runtime.aclose()
-
-        asyncio.run(boot())
+    # The app applies migrations and the bootstrap itself, after the port is open:
+    # one interpreter instead of three, and a host that wakes the service on the
+    # first request sees it listening within seconds.
+    os.environ["MUSTER_PREPARE_ON_START"] = "true"
+    get_settings.cache_clear()
     serve(host=None, port=None, reload=False)  # type: ignore[arg-type]
 
 

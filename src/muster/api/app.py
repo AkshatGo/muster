@@ -34,6 +34,20 @@ from muster.telemetry import (
 logger = get_logger(__name__)
 
 REQUEST_ID_HEADER = "x-request-id"
+STARTUP_WAIT_SECONDS = 90.0
+
+
+async def _prepare(runtime: Runtime) -> None:
+    """What `muster start` does before serving: migrations, then first-boot bootstrap."""
+    from pathlib import Path
+
+    from muster.bootstrap import bootstrap
+    from muster.migrate import apply_migrations
+
+    report = await apply_migrations(runtime.database.engine, sql_dir=Path("migrations/sql"))
+    logger.info("migrations checked", applied=len(report.applied), skipped=len(report.skipped))
+    if runtime.settings.bootstrap_workspace:
+        await bootstrap(runtime)
 
 
 def create_app(*, settings: Settings | None = None, runtime: Runtime | None = None) -> FastAPI:
@@ -61,15 +75,47 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
         )
         worker_task: asyncio.Task[None] | None = None
         worker: Any = None
-        if settings.embedded_worker:
-            from muster.worker.loops import Worker
+        ready = asyncio.Event()
+        app.state.ready = ready
+        app.state.prepare_error = None
 
-            worker = Worker(runtime=built)
-            worker_task = asyncio.create_task(worker.run())
-            logger.info("embedded worker started")
+        def start_worker() -> None:
+            nonlocal worker, worker_task
+            if settings.embedded_worker:
+                from muster.worker.loops import Worker
+
+                worker = Worker(runtime=built)
+                worker_task = asyncio.create_task(worker.run())
+                logger.info("embedded worker started")
+
+        prepare_task: asyncio.Task[None] | None = None
+        if settings.prepare_on_start and not built.database.is_sqlite:
+
+            async def prepare() -> None:
+                started = time.perf_counter()
+                try:
+                    await _prepare(built)
+                except Exception as exc:
+                    # Fail closed: keep refusing traffic rather than serve a schema the
+                    # code does not expect. /readyz says why, so a deploy never goes live.
+                    app.state.prepare_error = str(exc)[:200]
+                    logger.error("startup preparation failed", error=app.state.prepare_error)
+                    return
+                start_worker()
+                ready.set()
+                logger.info("ready", seconds=round(time.perf_counter() - started, 1))
+
+            prepare_task = asyncio.create_task(prepare())
+        else:
+            start_worker()
+            ready.set()
         try:
             yield
         finally:
+            if prepare_task is not None and not prepare_task.done():
+                prepare_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await prepare_task
             if worker is not None and worker_task is not None:
                 worker.stop()
                 with contextlib.suppress(Exception):
@@ -96,6 +142,25 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+    @app.middleware("http")
+    async def wait_until_ready(request: Request, call_next: Any) -> Any:
+        # Only while `muster start` is still preparing: hold requests briefly instead
+        # of failing them. Liveness and readiness answer at once.
+        ready: asyncio.Event | None = getattr(request.app.state, "ready", None)
+        if ready is None or ready.is_set() or request.url.path in ("/healthz", "/readyz"):
+            return await call_next(request)
+        error = request.app.state.prepare_error
+        if error is None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(ready.wait(), timeout=STARTUP_WAIT_SECONDS)
+        if not ready.is_set():
+            return JSONResponse(
+                status_code=503,
+                headers={"retry-after": "5"},
+                content={"status": "starting", "reason": request.app.state.prepare_error},
+            )
+        return await call_next(request)
 
     @app.middleware("http")
     async def observe(request: Request, call_next: Any) -> Any:
@@ -148,6 +213,10 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
     @app.get("/readyz", include_in_schema=False)
     async def readyz(request: Request) -> JSONResponse:
         """Readiness means the journal is writable. If it is not, Muster fails closed."""
+        ready: asyncio.Event | None = getattr(request.app.state, "ready", None)
+        if ready is not None and not ready.is_set():
+            reason = request.app.state.prepare_error or "applying migrations and bootstrap"
+            return JSONResponse(status_code=503, content={"status": "starting", "reason": reason})
         built: Runtime = request.app.state.runtime
         try:
             async with built.database.read_session() as session:

@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     # Run the worker loops inside the API process. For single-process deployments (a
     # free-tier host, a demo box); a real deployment runs `muster worker` separately.
     embedded_worker: bool = False
+    # Set by `muster start`: open the port first, then apply migrations and the
+    # first-boot bootstrap in the background. Requests wait for that to finish, so a
+    # host that wakes the service on demand never sees a closed port.
+    prepare_on_start: bool = False
     session_ttl: timedelta = timedelta(hours=8)
     oidc_redirect_url: str | None = None
     oidc_scopes: str = "openid email profile"
