@@ -7,7 +7,8 @@ from typing import Any
 from fastapi import APIRouter, Query
 
 from muster.api.deps import PrincipalDep, RuntimeDep
-from muster.api.schemas import DecideAmendmentRequest
+from muster.api.schemas import CheckerAssessRequest, DecideAmendmentRequest
+from muster.checkers import assess_card_async
 
 router = APIRouter(prefix="/v1", tags=["amendments"])
 
@@ -68,3 +69,21 @@ async def expire_amendments(runtime: RuntimeDep, principal: PrincipalDep) -> dic
     principal.require("admin")
     expired = await runtime.review.expire_due(workspace_id=principal.workspace_id)
     return {"expired": expired, "effect": "expired cards count as rejections"}
+
+
+@router.post("/checker:assess")
+async def assess(
+    body: CheckerAssessRequest, runtime: RuntimeDep, principal: PrincipalDep
+) -> dict[str, Any]:
+    """Ask the built-in checker about a proposed action, before or instead of a card.
+
+    The verdict is advice. It approves nothing and is not journalled; what a reviewer
+    or a steering rule does with it is.
+    """
+    _ = principal
+    verdict = await assess_card_async(
+        body.model_dump(),
+        mode=runtime.settings.checker if runtime.settings.checker != "off" else "heuristic",
+        provider=runtime.model_plug.provider,
+    )
+    return {"verdict": verdict}

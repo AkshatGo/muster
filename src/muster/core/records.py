@@ -103,6 +103,17 @@ class FieldMapping(Frozen):
     kind: Literal["equals", "max_amount", "one_of"] = "equals"
     quantise_currency: str | None = None
 
+    @model_validator(mode="after")
+    def _never_free_text(self) -> FieldMapping:
+        # Connectors file anything a person or customer typed (descriptions, notes,
+        # metadata) under ``free_text``. A line field filled from there would let that
+        # text become an argument, which is exactly what the record rule forbids.
+        if self.record_field.split(".", 1)[0] == FREE_TEXT_MARKER:
+            raise ValueError(
+                f"{self.record_field!r} is free text and cannot fill line field {self.line_field!r}"
+            )
+        return self
+
 
 class LineTemplate(Frozen):
     """How one eligible record becomes one line."""

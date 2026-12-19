@@ -153,3 +153,19 @@ bootstrapping, self-hosted installs and the demo kit.
 
 `GET /healthz` (liveness), `GET /readyz` (readiness — 503 when the journal is
 unreachable, which is the fail-closed state), `GET /metrics` (Prometheus).
+
+## Added in 0.1.0
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| `POST` | `/v1/checker:assess` | any authenticated caller | the built-in checker's verdict on a proposed action; advice only, not journalled |
+| `POST` | `/integrations/slack/interactions` | Slack, signature-checked | Approve / Reject pressed on a card in Slack |
+| `GET` | `/console/oidc/start?workspace=<id>` | browser | begin SSO (OpenID Connect, PKCE) |
+| `GET` | `/console/oidc/callback` | identity provider | finish SSO; the Muster directory decides who may sign in |
+| `POST` | `/console/login/key` | browser | exchange a person's own API key for a console session; agent keys refused |
+
+`POST /v1/webhooks` now accepts `https://...`, `teams+https://...` and
+`slack:<channel id>` only. `/v1/workspaces/{id}/actors` and `/api-keys` act only on the
+caller's own workspace (`403 forbidden` otherwise). A source query of `stripe:...`,
+`shopify:...` or `erp:...` that names an unconfigured connector refuses with
+`502 connector_error`.

@@ -16,6 +16,8 @@ htmlcov/
 muster-export.json
 eval-report.json
 node_modules/
+/setup.bat
+/launch.bat
 
 # Terraform working directories hold provider binaries, which are hundreds of
 # megabytes and are downloaded by `terraform init` rather than committed.

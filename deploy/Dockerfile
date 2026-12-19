@@ -66,5 +66,7 @@ EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
     CMD curl -fsS http://localhost:8080/readyz || exit 1
 
+# `start` applies pending migrations, then serves: right for hosts that run one command
+# per service. Compose and Helm run migrations as their own step and pass `serve`.
 ENTRYPOINT ["muster"]
-CMD ["serve"]
+CMD ["start"]

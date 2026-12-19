@@ -106,9 +106,32 @@ class RegisterSourceRequest(Strict):
 
 
 class WebhookRequest(Strict):
+    """Where events go: an HTTPS endpoint, a Slack channel, or a Teams workflow.
+
+    ``https://...`` receives the signed JSON event. ``slack:<channel id>`` posts cards
+    with Approve and Reject buttons through the Slack app. ``teams+https://...`` posts an
+    Adaptive Card to a Teams Workflows webhook.
+    """
+
     url: str = Field(min_length=8, max_length=600)
     events: list[str] = Field(default_factory=lambda: ["*"])
     secret: str | None = Field(default=None, min_length=16, max_length=128)
+
+    @field_validator("url")
+    @classmethod
+    def _deliverable(cls, value: str) -> str:
+        import re
+
+        if re.fullmatch(r"slack:[A-Z0-9]{6,20}", value):
+            return value
+        target = value.removeprefix("teams+")
+        if target.startswith("https://"):
+            return value
+        if re.match(r"http://(localhost|127\.0\.0\.1)(:\d+)?/", target):
+            return value
+        raise ValueError(
+            "a webhook URL must be https://..., teams+https://..., or slack:<channel id>"
+        )
 
 
 class RedactRequest(Strict):
@@ -139,3 +162,14 @@ class ExportQuery(Strict):
     until: datetime | None = None
     include_drills: bool = True
     limit: int = Field(default=10_000, ge=1, le=100_000)
+
+
+class CheckerAssessRequest(Strict):
+    tool: str
+    target: str
+    amount: str | None = None
+    changed_fields: list[str] = Field(default_factory=list)
+    against_line_id: str | None = None
+    record_facts: dict[str, Any] = Field(default_factory=dict)
+    quoted_text: list[str] = Field(default_factory=list, max_length=20)
+    burst_of: list[str] = Field(default_factory=list)
