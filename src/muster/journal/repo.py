@@ -1311,6 +1311,18 @@ class WorkspaceRepo:
             update(ApiKey).where(ApiKey.id == key_id).values(last_used_at=utcnow())
         )
 
+    async def api_keys(self, *, workspace_id: str) -> list[ApiKey]:
+        """Live keys of one workspace, newest first. Hashes stay in the database."""
+        return list(
+            (
+                await self.session.execute(
+                    select(ApiKey)
+                    .where(ApiKey.workspace_id == workspace_id, ApiKey.revoked_at.is_(None))
+                    .order_by(ApiKey.created_at.desc())
+                )
+            ).scalars()
+        )
+
     async def revoke_api_key(self, *, workspace_id: str, key_id: str) -> None:
         await self.session.execute(
             update(ApiKey)

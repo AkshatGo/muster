@@ -48,6 +48,7 @@ async def login_form(request: Request) -> HTMLResponse:
             "workspace": request.query_params.get("workspace", "demo"),
             "error": request.query_params.get("error", "")[:200],
             "issuer": runtime.settings.oidc_issuer,
+            "signup": runtime.settings.signup_enabled,
         },
     )
 
