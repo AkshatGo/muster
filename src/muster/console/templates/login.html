@@ -2,7 +2,8 @@
 {% block title %}Sign in · Muster{% endblock %}
 {% block body %}
 <h1>Sign in</h1>
-<p class="lead">The console sits behind your identity provider in a real deployment.</p>
+<p class="lead">Sign in with the key you got when you created your workspace, or one your admin issued you.
+{% if signup %} New here? <a href="/console/signup">Create a free workspace</a>.{% endif %}</p>
 {% if error %}
 <div class="panel"><span class="pill stop">not signed in</span>
   <p style="margin:.5rem 0 0">{{ error }}</p></div>

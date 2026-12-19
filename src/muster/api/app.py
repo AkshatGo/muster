@@ -206,13 +206,6 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
             return RedirectResponse(url=target, status_code=303)  # type: ignore[return-value]
         return JSONResponse(status_code=exc.http_status, content=exc.to_dict())
 
-    @app.get("/", include_in_schema=False)
-    async def root(request: Request) -> Any:
-        """A person who opens the bare address lands on the console; a client learns where it is."""
-        if request.app.state.runtime.settings.console_enabled:
-            return RedirectResponse(url="/console", status_code=307)
-        return {"service": "muster", "version": app.version, "health": "/healthz"}
-
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, Any]:
         return {"status": "ok", "version": app.version}
@@ -278,9 +271,16 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
     app.include_router(integrations.router)
 
     if settings.console_enabled:
+        from muster.console.accounts import router as accounts_router
         from muster.console.routes import router as console_router
 
+        app.include_router(accounts_router)
         app.include_router(console_router)
+    else:
+
+        @app.get("/", include_in_schema=False)
+        async def root() -> dict[str, Any]:
+            return {"service": "muster", "version": app.version, "health": "/healthz"}
 
     instrument_app(app, settings)
     return app

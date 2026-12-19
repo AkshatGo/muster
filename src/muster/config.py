@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     # first-boot bootstrap in the background. Requests wait for that to finish, so a
     # host that wakes the service on demand never sees a closed port.
     prepare_on_start: bool = False
+    # Self-serve sign-up: anyone can create a private workspace of their own from the
+    # home page and becomes its admin. Off by default; a hosted product turns it on.
+    signup_enabled: bool = False
+    signup_limit_per_hour: int = 5
     session_ttl: timedelta = timedelta(hours=8)
     oidc_redirect_url: str | None = None
     oidc_scopes: str = "openid email profile"

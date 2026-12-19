@@ -53,3 +53,13 @@ Where roles can be created, both layers apply, as before.
 
 Never connect the application as a superuser or a role with `BYPASSRLS`: row-level
 security does not apply to them.
+
+
+## Self-serve sign-up
+
+Set `MUSTER_SIGNUP_ENABLED=true` to run Muster as a hosted product. The home page then
+invites visitors to create a workspace; each sign-up gets a private workspace (isolated by
+row-level security), becomes its admin, and receives a sign-in key and an agent key, shown
+once. Admins manage people and agent keys at `/console/team`. Sign-ups are limited per
+client address (`MUSTER_SIGNUP_LIMIT_PER_HOUR`, default 5). Email addresses are not yet
+verified, so do not grant anything outside a workspace on the strength of its owner's email.

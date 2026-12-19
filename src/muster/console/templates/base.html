@@ -53,6 +53,12 @@
   button.danger { color: var(--stop); border-color: var(--stop); }
   button:disabled { opacity: .5; cursor: not-allowed; }
   form.inline { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+  .key { display: block; word-break: break-all; padding: .6rem .75rem; border-radius: 8px;
+    background: var(--bg); border: 1px dashed var(--accent); font-family: ui-monospace, monospace; }
+  label.stack { display: block; margin: 0 0 .8rem; }
+  label.stack input { display: block; width: 100%; max-width: 420px; margin-top: .25rem; }
+  select { font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg); color: var(--ink); }
   input[type=text], input[type=email], textarea {
     font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 8px;
     background: var(--bg); color: var(--ink); }
@@ -74,6 +80,7 @@
     <a href="/console/cards">Cards</a>
     <a href="/console/scoreboard">Scoreboard</a>
     <a href="/console/me">My drills</a>
+    {% if principal and "admin" in principal.roles %}<a href="/console/team">Team &amp; keys</a>{% endif %}
   </nav>
   <span class="who">
     {% if principal %}{{ principal.actor_id }} · {{ principal.workspace_id }}

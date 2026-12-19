@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Self-serve sign-up (`MUSTER_SIGNUP_ENABLED`): a home page, private workspaces on
+  demand, and a Team & keys page for inviting people, issuing agent keys and revoking keys.
+- `muster start` opens the port before migrations and bootstrap, so on-demand hosts
+  never time out waking it; the bare address leads to the console.
+
 ## 0.1.0 — 2026-12-18
 
 The open core from Phase 1 of the specification, plus the drills and scoreboard that
