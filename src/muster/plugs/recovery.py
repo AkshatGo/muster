@@ -174,9 +174,7 @@ class Recovery:
                 },
                 work_order_id=task.work_order_id,
             )
-            if task.status == "TRIPPED" and report.needs_human == 0:
-                pass  # a tripped task stays tripped until a person clears it
-            elif report.needs_human:
+            if report.needs_human:
                 await tasks.set_status(task_id, "NEEDS_ATTENTION")
             else:
                 await tasks.set_status(task_id, "RUNNING")

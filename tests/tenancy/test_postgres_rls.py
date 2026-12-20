@@ -283,6 +283,33 @@ async def test_the_full_application_runs_against_postgres(
             arguments={"amount": Decimal("64.20"), "payee": "pm_1003_card"},
         )
         assert result.verdict == "executed"
+        # A session can cache a task before another worker advances its journal.
+        # Lock acquisition must refresh the cached head before appending.
+        from muster.journal.chain import EntryType
+        from muster.journal.repo import JournalRepo, TaskRepo
+
+        async with database.session(WORKSPACE) as first:
+            cached = await TaskRepo(first, WORKSPACE).get(task["task_id"])
+            before = cached.seq
+            async with database.session(WORKSPACE) as second:
+                await JournalRepo(second, WORKSPACE).append(
+                    task_id=cached.id, entry_type=EntryType.CHECKPOINT, payload={"writer": 1}
+                )
+            entry = await JournalRepo(first, WORKSPACE).append(
+                task_id=cached.id, entry_type=EntryType.CHECKPOINT, payload={"writer": 2}
+            )
+            assert entry.seq == before + 2
+        import asyncio
+
+        async def append_first(index: int) -> None:
+            async with database.session(WORKSPACE) as session:
+                await JournalRepo(session, WORKSPACE).append(
+                    task_id="cold-task", entry_type=EntryType.CHECKPOINT, payload={"writer": index}
+                )
+
+        await asyncio.gather(*(append_first(n) for n in range(10)))
+        async with database.read_session(WORKSPACE) as session:
+            assert await JournalRepo(session, WORKSPACE).verify_task("cold-task") == 10
         verification = await runtime.audit.verify_workspace(workspace_id=WORKSPACE)
         assert verification["ok"] is True
     finally:

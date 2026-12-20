@@ -78,23 +78,7 @@ class JournalRepo:
         self.workspace_id = workspace_id
 
     async def _lock_task(self, task_id: str) -> TaskRow:
-        statement = select(TaskRow).where(
-            TaskRow.workspace_id == self.workspace_id, TaskRow.id == task_id
-        )
-        if self.session.bind is not None and self.session.bind.dialect.name == "postgresql":
-            statement = statement.with_for_update()
-        row = (await self.session.execute(statement)).scalar_one_or_none()
-        if row is None:
-            row = TaskRow(
-                id=task_id,
-                workspace_id=self.workspace_id,
-                status="RUNNING",
-                seq=0,
-                head_hash=GENESIS,
-            )
-            self.session.add(row)
-            await self.session.flush()
-        return row
+        return await TaskRepo(self.session, self.workspace_id).ensure(task_id, lock=True)
 
     async def append(
         self,
@@ -586,26 +570,45 @@ class TaskRepo:
         self.workspace_id = workspace_id
 
     async def ensure(
-        self, task_id: str, *, work_order_id: str | None = None, budget_usd: Decimal | None = None
+        self,
+        task_id: str,
+        *,
+        work_order_id: str | None = None,
+        budget_usd: Decimal | None = None,
+        lock: bool = False,
     ) -> TaskRow:
-        row = (
-            await self.session.execute(
-                select(TaskRow).where(
-                    TaskRow.workspace_id == self.workspace_id, TaskRow.id == task_id
-                )
-            )
-        ).scalar_one_or_none()
-        if row is None:
-            row = TaskRow(
-                id=task_id,
-                workspace_id=self.workspace_id,
-                work_order_id=work_order_id,
-                budget_usd=budget_usd,
-                head_hash=GENESIS,
-            )
-            self.session.add(row)
+        statement = select(TaskRow).where(
+            TaskRow.workspace_id == self.workspace_id, TaskRow.id == task_id
+        )
+        postgres = self.session.get_bind().dialect.name == "postgresql"
+        if postgres and lock:
+            # FOR UPDATE alone leaves previously loaded ORM objects stale. Flush
+            # local changes first, then refresh from the locked version of the row.
             await self.session.flush()
-        elif work_order_id and not row.work_order_id:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        row = await self.session.scalar(statement)
+        if row is None:
+            values = {
+                "id": task_id,
+                "workspace_id": self.workspace_id,
+                "work_order_id": work_order_id,
+                "budget_usd": budget_usd,
+                "head_hash": GENESIS,
+            }
+            if postgres:
+                from sqlalchemy.dialects.postgresql import insert
+
+                await self.session.execute(
+                    insert(TaskRow)
+                    .values(**values)
+                    .on_conflict_do_nothing(index_elements=[TaskRow.workspace_id, TaskRow.id])
+                )
+                row = (await self.session.execute(statement)).scalar_one()
+            else:
+                row = TaskRow(**values)
+                self.session.add(row)
+                await self.session.flush()
+        if work_order_id and not row.work_order_id:
             row.work_order_id = work_order_id
             if budget_usd is not None:
                 row.budget_usd = budget_usd
@@ -645,12 +648,33 @@ class TaskRepo:
             .values(status="TRIPPED", tripped_reason=reason)
         )
 
-    async def set_status(self, task_id: str, status: str) -> None:
-        await self.session.execute(
+    async def set_status(self, task_id: str, status: str) -> bool:
+        """Routine worker transitions must never clear a tripped breaker."""
+        result = await self.session.execute(
             update(TaskRow)
-            .where(TaskRow.workspace_id == self.workspace_id, TaskRow.id == task_id)
+            .where(
+                TaskRow.workspace_id == self.workspace_id,
+                TaskRow.id == task_id,
+                TaskRow.status != "TRIPPED",
+                TaskRow.status != status,
+            )
             .values(status=status)
         )
+        return bool(cast(CursorResult[Any], result).rowcount)
+
+    async def clear_breaker(self, task_id: str) -> None:
+        result = await self.session.execute(
+            update(TaskRow)
+            .where(TaskRow.workspace_id == self.workspace_id, TaskRow.id == task_id)
+            .values(
+                status="RUNNING",
+                tripped_reason=None,
+                cycles_since_line=0,
+                spend_since_line_usd=Decimal(0),
+            )
+        )
+        if not cast(CursorResult[Any], result).rowcount:
+            raise NotFound(f"task {task_id} not found")
 
 
 class AmendmentRepo:

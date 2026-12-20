@@ -53,6 +53,5 @@ async def clear_breaker(
 
     async with runtime.database.session(principal.workspace_id) as session:
         tasks = TaskRepo(session, principal.workspace_id)
-        await tasks.set_status(task_id, "RUNNING")
-        await tasks.reset_progress(task_id)
+        await tasks.clear_breaker(task_id)
     return {"task_id": task_id, "status": "RUNNING"}

@@ -15,7 +15,6 @@ import httpx
 from muster.api.deps import Runtime, build_runtime
 from muster.core.canonical import canonical_json
 from muster.errors import MusterError, NotFound
-from muster.journal.chain import EntryType
 from muster.journal.repo import JournalRepo, TaskRepo, WebhookRepo, WorkspaceRepo
 from muster.leases import LeaseBusy
 from muster.logging import configure, get_logger
@@ -383,19 +382,10 @@ class Worker:
             async with self.runtime.database.session(workspace_id) as session:
                 journal = JournalRepo(session, workspace_id)
                 tasks = TaskRepo(session, workspace_id)
-                entries = await journal.export(limit=5_000)
-                latest: dict[str, Any] = {}
-                for entry in entries:
-                    current = latest.get(entry.task_id)
-                    if current is None or entry.seq > current.seq:
-                        latest[entry.task_id] = entry
-                for task_id, entry in latest.items():
-                    if (
-                        entry.type == EntryType.INTENT.value
-                        and entry.created_at
-                        and _aware(entry.created_at) <= cutoff
-                    ):
-                        await tasks.set_status(task_id, "NEEDS_ATTENTION")
+                for task_id in await journal.overdue_tasks(
+                    cutoff=cutoff, terminal_types=ATTEMPT_ENDS
+                ):
+                    if await tasks.set_status(task_id, "NEEDS_ATTENTION"):
                         stalled += 1
         return stalled
 

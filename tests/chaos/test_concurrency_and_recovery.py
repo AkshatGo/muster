@@ -486,3 +486,31 @@ def test_attempt_identity_preserves_colons_and_new_attempts() -> None:
 
     later = entry("INTENT", "second")
     assert open_intents([entry("INTENT", "first"), entry("FAILED", "first"), later]) == [later]
+
+
+async def test_worker_cannot_clear_a_tripped_task(runtime: Any) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from muster.journal.chain import EntryType
+    from muster.journal.repo import JournalRepo, TaskRepo
+    from muster.worker.loops import Worker
+
+    task_id = "stopped-task"
+    async with runtime.database.session("ws_test") as session:
+        await JournalRepo(session, "ws_test").append(
+            task_id=task_id,
+            entry_type=EntryType.INTENT,
+            intent_id="pending",
+            idempotency_key="unknown",
+            tool="not_registered",
+            payload={},
+        )
+        await TaskRepo(session, "ws_test").trip(task_id, "budget exhausted")
+    worker = Worker(runtime=runtime)
+    runtime.clock.set(datetime.now(UTC) + timedelta(hours=2))
+    assert await worker.mark_stalled_tasks() == 0
+    report = await runtime.recovery.resume(workspace_id="ws_test", task_id=task_id)
+    assert report.needs_human == 1
+    state = await runtime.agents.state(workspace_id="ws_test", task_id=task_id)
+    assert state["status"] == "TRIPPED"
+    assert state["tripped_reason"] == "budget exhausted"

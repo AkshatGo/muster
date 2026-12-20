@@ -365,6 +365,8 @@ async def test_the_breaker_stops_a_looping_agent(api: AsyncClient) -> None:
 
     cleared = await api.post(f"/v1/tasks/{task_id}:clear-breaker")
     assert cleared.json()["status"] == "RUNNING"
+    assert (await api.get(f"/v1/tasks/{task_id}")).json()["tripped_reason"] is None
+    assert (await api.post("/v1/tasks/does-not-exist:clear-breaker")).status_code == 404
 
 
 async def test_tools_are_derived_from_the_signed_lines(api: AsyncClient) -> None:
