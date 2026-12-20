@@ -21,6 +21,7 @@ from sqlalchemy import and_, func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from muster.core.canonical import digest, stable_id
 from muster.core.models import (
@@ -184,6 +185,34 @@ class JournalRepo:
             statement = statement.limit(limit)
         return list((await self.session.execute(statement)).scalars())
 
+    async def overdue_tasks(self, *, cutoff: datetime, terminal_types: frozenset[str]) -> list[str]:
+        """Find tasks with unresolved attempts without truncating the journal."""
+        end = aliased(JournalEntry)
+        closed = (
+            select(end.id)
+            .where(
+                end.workspace_id == JournalEntry.workspace_id,
+                end.task_id == JournalEntry.task_id,
+                end.idempotency_key == JournalEntry.idempotency_key,
+                end.intent_id.is_not_distinct_from(JournalEntry.intent_id),
+                end.seq > JournalEntry.seq,
+                end.type.in_(terminal_types),
+            )
+            .exists()
+        )
+        statement = (
+            select(JournalEntry.task_id)
+            .distinct()
+            .where(
+                JournalEntry.workspace_id == self.workspace_id,
+                JournalEntry.type == EntryType.INTENT.value,
+                JournalEntry.idempotency_key.is_not(None),
+                JournalEntry.created_at <= cutoff,
+                ~closed,
+            )
+        )
+        return list((await self.session.scalars(statement)).all())
+
     async def last_entry_for_key(self, idempotency_key: str) -> JournalEntry | None:
         statement = (
             select(JournalEntry)
@@ -217,6 +246,25 @@ class JournalRepo:
         a card's amount ate into the plan's headroom, approving one extra refund could
         block a refund that was signed for -- punishing the reviewer for doing their job.
         """
+        # Only an explicit release restores headroom. A failed attempt with
+        # uncertain effects must continue to count against the signed limit.
+        failure = aliased(JournalEntry)
+        released = (
+            select(failure.id)
+            .where(
+                failure.workspace_id == JournalEntry.workspace_id,
+                failure.task_id == JournalEntry.task_id,
+                failure.work_order_id == JournalEntry.work_order_id,
+                failure.line_id == JournalEntry.line_id,
+                failure.intent_id == JournalEntry.intent_id,
+                failure.idempotency_key == JournalEntry.idempotency_key,
+                failure.seq > JournalEntry.seq,
+                failure.type == EntryType.FAILED.value,
+                failure.payload["line_released"].as_boolean().is_(True)
+                | failure.payload["recovered"].as_boolean().is_(True),
+            )
+            .exists()
+        )
         statement = (
             select(
                 JournalEntry.tool,
@@ -227,6 +275,7 @@ class JournalRepo:
                 JournalEntry.workspace_id == self.workspace_id,
                 JournalEntry.work_order_id == work_order_id,
                 JournalEntry.type.in_(IN_FLIGHT_TYPES),
+                ~released,
                 JournalEntry.line_id.is_not(None),
                 JournalEntry.is_drill.is_(False),
             )

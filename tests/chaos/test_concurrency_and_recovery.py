@@ -417,3 +417,72 @@ async def test_stale_commit_rolls_back(database: Any, monkeypatch: pytest.Monkey
     assert await backend.extend("key", token="successor", ttl=30)
     async with database.read_session() as session:
         assert await session.scalar(text("SELECT count(*) FROM lease_probe")) == 0
+
+
+@pytest.mark.race(database_env="MUSTER_RECOVERY_DATABASE_URL")
+async def test_worker_retries_status_without_repeating_call(
+    runtime: Any,
+    signed_work_order: dict[str, Any],
+    ledger: LedgerToolAdapter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import AsyncMock
+
+    from muster.leases import work_order_lease_key
+    from muster.plugs.tools import ToolTransientError
+    from muster.worker.loops import Worker
+
+    order = await runtime.work_orders.get(
+        workspace_id="ws_test", work_order_id=signed_work_order["work_order_id"]
+    )
+    line = next(item for item in order.lines if item.tool == "issue_refund")
+    task = signed_work_order["task_id"]
+    worker = Worker(runtime=runtime)
+    ledger.fail_times = 1
+    with monkeypatch.context() as patch:
+        patch.setattr(ledger, "key_status", AsyncMock(side_effect=ToolTransientError("offline")))
+        result = await runtime.action_plug.execute(_intent(71, line, task, order.id))
+        assert result.verdict == "pending_downstream"
+        assert len(ledger.calls) == 1
+        started = runtime.clock.now()
+        runtime.clock.advance(datetime.now(UTC) - runtime.clock.now() + timedelta(hours=1))
+        assert await worker.reconcile_open() == 0
+    async with runtime.leases.hold(work_order_lease_key("ws_test", order.id)):
+        assert await worker.reconcile_open() == 0
+    assert await worker.reconcile_open() == 1
+    assert await worker.reconcile_open() == 0
+    assert ledger.effect_count == 0
+
+    deadline = runtime.clock.now()
+    runtime.clock.set(started)
+
+    replay = await runtime.action_plug.execute(_intent(71, line, task, order.id))
+    assert replay.replayed and replay.verdict == "failed"
+
+    # A later attempt can reuse a released line. Its crash must still be recoverable.
+    def crash(step: str) -> None:
+        if step == "after_call_before_commit":
+            raise RuntimeError("crash")
+
+    with pytest.raises(RuntimeError, match="crash"):
+        result = await runtime.action_plug.execute(
+            _intent(72, line, task, order.id), crash_hook=crash
+        )
+        pytest.fail(str(result))
+    runtime.clock.set(deadline)
+    assert await worker.reconcile_open() == 1
+    assert await worker.reconcile_open() == 0
+    assert ledger.effect_count == 1
+    assert (await runtime.audit.verify_task(workspace_id="ws_test", task_id=task))["ok"]
+
+
+def test_attempt_identity_preserves_colons_and_new_attempts() -> None:
+    from muster.journal.models import JournalEntry
+    from muster.plugs.recovery import open_intents
+
+    def entry(kind: str, ident: str) -> JournalEntry:
+        return JournalEntry(type=kind, idempotency_key="line:1", intent_id=ident)
+
+    later = entry("INTENT", "second")
+    assert open_intents([entry("INTENT", "first"), entry("FAILED", "first"), later]) == [later]

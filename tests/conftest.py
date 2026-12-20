@@ -55,7 +55,8 @@ def rng() -> random.Random:
 
 @pytest.fixture
 def settings(request: pytest.FixtureRequest) -> Settings:
-    url = os.getenv("MUSTER_RACE_DATABASE_URL") if request.node.get_closest_marker("race") else None
+    race = request.node.get_closest_marker("race")
+    url = os.getenv(race.kwargs.get("database_env", "MUSTER_RACE_DATABASE_URL")) if race else None
     return Settings(
         environment="test",
         database_url=url or "sqlite+aiosqlite:///:memory:",

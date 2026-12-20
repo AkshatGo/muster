@@ -22,6 +22,7 @@ from muster.plugs.tools import (
     KeyState,
     KeyStatus,
     ToolAdapter,
+    ToolTimeout,
     ToolTransientError,
 )
 
@@ -85,7 +86,7 @@ async def resolve(
     if strategy is Strategy.NATIVE_KEY:
         try:
             state = await adapter.key_status(idempotency_key)
-        except ToolTransientError as exc:
+        except (ToolTransientError, ToolTimeout) as exc:
             # Unable to ask right now: do not run, do not give up -- try again later.
             return Resolution(
                 strategy=strategy,

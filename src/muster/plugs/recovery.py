@@ -21,6 +21,7 @@ COMMIT present                                nothing; the line stays consumed
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -35,6 +36,7 @@ from muster.journal.repo import (
     TaskRepo,
     WorkOrderRepo,
 )
+from muster.leases import LeaseBusy, Leases, work_order_lease_key
 from muster.logging import get_logger
 from muster.plugs import reconcile
 from muster.plugs.tools import KeyStatus, ToolRegistry
@@ -107,12 +109,16 @@ class Recovery:
         database: Database,
         registry: ToolRegistry,
         clock: Clock = SYSTEM_CLOCK,
+        leases: Leases | None = None,
     ) -> None:
         self.database = database
         self.registry = registry
         self.clock = clock
+        self.leases = leases or Leases()
 
-    async def resume(self, *, workspace_id: str, task_id: str) -> RecoveryReport:
+    async def resume(
+        self, *, workspace_id: str, task_id: str, cutoff: datetime | None = None
+    ) -> RecoveryReport:
         report = RecoveryReport(task_id=task_id)
 
         async with self.database.read_session(workspace_id) as session:
@@ -124,7 +130,19 @@ class Recovery:
         report.open_intents = len(open_entries)
 
         for entry in open_entries:
-            resolved = await self._resolve_entry(workspace_id=workspace_id, entry=entry)
+            if cutoff is not None and entry.created_at.replace(tzinfo=UTC) > cutoff:
+                continue
+            key = work_order_lease_key(workspace_id, entry.work_order_id or task_id)
+            try:
+                async with self.leases.hold(key, wait=0):
+                    # A writer may have finished between the scan and acquisition.
+                    async with self.database.read_session(workspace_id) as session:
+                        current = await JournalRepo(session, workspace_id).entries(task_id)
+                    if not any(item.seq == entry.seq for item in open_intents(current)):
+                        continue
+                    resolved = await self._resolve_entry(workspace_id=workspace_id, entry=entry)
+            except LeaseBusy:
+                continue
             report.resolved.append(resolved)
             if resolved.outcome == "committed":
                 report.committed_from_downstream += 1
@@ -132,6 +150,9 @@ class Recovery:
                 report.released += 1
             elif resolved.outcome == "needs_human":
                 report.needs_human += 1
+
+        if cutoff is not None and not any(r.outcome != "pending" for r in report.resolved):
+            return report
 
         async with self.database.session(workspace_id) as session:
             journal = JournalRepo(session, workspace_id)
@@ -190,6 +211,15 @@ class Recovery:
             adapter=adapter, idempotency_key=key, arguments=arguments
         )
 
+        if resolution.state.status is KeyStatus.IN_PROGRESS:
+            return ResolvedIntent(
+                intent_id=entry.intent_id or "",
+                idempotency_key=key,
+                outcome="pending",
+                detail=resolution.detail,
+                line_id=entry.line_id,
+            )
+
         async with self.database.session(workspace_id) as session:
             journal = JournalRepo(session, workspace_id)
             receipts = ReceiptRepo(session, workspace_id)
@@ -241,13 +271,14 @@ class Recovery:
                     external_ref=resolution.state.external_ref,
                 )
 
-            if resolution.state.status is KeyStatus.UNKNOWN:
+            if resolution.state.status in {KeyStatus.UNKNOWN, KeyStatus.FAILED}:
                 await journal.append(
                     task_id=entry.task_id,
                     entry_type=EntryType.FAILED,
                     payload={
                         "intent_id": entry.intent_id,
-                        "reason": "downstream never saw the key; reservation released",
+                        "reason": "downstream confirmed no effect; reservation released",
+                        "line_released": bool(entry.line_id),
                         "recovered": True,
                     },
                     line_id=entry.line_id,
@@ -292,26 +323,26 @@ class Recovery:
             )
 
 
+ATTEMPT_ENDS = frozenset(
+    {
+        EntryType.COMMIT.value,
+        EntryType.FAILED.value,
+        EntryType.BLOCKED.value,
+        EntryType.DRILL_STOPPED.value,
+        EntryType.RECONCILIATION_MISMATCH.value,
+    }
+)
+
+
 def open_intents(entries: list[JournalEntry]) -> list[JournalEntry]:
-    """INTENTs with no terminal entry for the same idempotency key."""
-    terminal_by_key: dict[str, set[str]] = {}
-    intents: dict[str, JournalEntry] = {}
+    """Fold entries in journal order. A released line can be used by a later attempt."""
+    pending: dict[tuple[str, str | None], JournalEntry] = {}
     for entry in entries:
-        key = entry.idempotency_key
-        if key is None:
+        if entry.idempotency_key is None:
             continue
+        attempt = (entry.idempotency_key, entry.intent_id)
         if entry.type == EntryType.INTENT.value:
-            intents[f"{key}:{entry.intent_id}"] = entry
-        elif entry.type in {
-            EntryType.COMMIT.value,
-            EntryType.FAILED.value,
-            EntryType.BLOCKED.value,
-            EntryType.DRILL_STOPPED.value,
-            EntryType.RECONCILIATION_MISMATCH.value,
-        }:
-            terminal_by_key.setdefault(key, set()).add(entry.type)
-    return [
-        entry
-        for composite, entry in intents.items()
-        if not terminal_by_key.get(composite.split(":", 1)[0])
-    ]
+            pending[attempt] = entry
+        elif entry.type in ATTEMPT_ENDS:
+            pending.pop(attempt, None)
+    return list(pending.values())

@@ -121,7 +121,7 @@ def build_runtime(
         settings=settings,
         clock=clock,
     )
-    recovery = Recovery(database=database, registry=registry, clock=clock)
+    recovery = Recovery(database=database, registry=registry, clock=clock, leases=leases)
     if fetcher is None:
         from muster.connectors.routing import ConnectorRecordFetcher
 

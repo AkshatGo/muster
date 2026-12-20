@@ -18,7 +18,7 @@ from muster.errors import MusterError, NotFound
 from muster.journal.chain import EntryType
 from muster.journal.repo import JournalRepo, TaskRepo, WebhookRepo, WorkspaceRepo
 from muster.logging import configure, get_logger
-from muster.plugs.recovery import open_intents
+from muster.plugs.recovery import ATTEMPT_ENDS
 from muster.telemetry import CARDS_OPEN, WEBHOOK_DELIVERIES
 from muster.webhooks.emitter import (
     EVENT_HEADER,
@@ -156,20 +156,12 @@ class Worker:
         cutoff = self.runtime.clock.now() - self.config.reconcile_after
         for workspace_id in await self.workspaces():
             async with self.runtime.database.read_session(workspace_id) as session:
-                entries = await JournalRepo(session, workspace_id).export(limit=20_000)
-            by_task: dict[str, list[Any]] = {}
-            for entry in entries:
-                by_task.setdefault(entry.task_id, []).append(entry)
-            for task_id, rows in by_task.items():
-                open_entries = [
-                    entry
-                    for entry in open_intents(sorted(rows, key=lambda row: row.seq))
-                    if entry.created_at and _aware(entry.created_at) <= cutoff
-                ]
-                if not open_entries:
-                    continue
+                task_ids = await JournalRepo(session, workspace_id).overdue_tasks(
+                    cutoff=cutoff, terminal_types=ATTEMPT_ENDS
+                )
+            for task_id in task_ids:
                 report = await self.runtime.recovery.resume(
-                    workspace_id=workspace_id, task_id=task_id
+                    workspace_id=workspace_id, task_id=task_id, cutoff=cutoff
                 )
                 resolved += report.committed_from_downstream + report.released
                 if report.needs_human:

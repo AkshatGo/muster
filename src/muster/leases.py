@@ -32,6 +32,10 @@ class LeaseError(Undecidable, RuntimeError):
     code = "lease_unavailable"
 
 
+class LeaseBusy(LeaseError):
+    """A live writer still owns this lease."""
+
+
 class LeaseBackend(Protocol):
     async def acquire(self, key: str, *, token: str, ttl: float) -> bool: ...
     async def release(self, key: str, *, token: str) -> None: ...
@@ -161,7 +165,7 @@ class Leases:
             if await self.backend.acquire(key, token=token, ttl=lease_ttl):
                 break
             if time.monotonic() >= deadline:
-                raise LeaseError(f"lease {key} is held by another writer")
+                raise LeaseBusy(f"lease {key} is held by another writer")
             await asyncio.sleep(poll)
         owner = _Ownership(self.backend, key, token, lease_ttl)
         scope = _held.set((*_held.get(), owner))

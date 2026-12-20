@@ -154,6 +154,8 @@ class ActionPlug:
         self.leases = leases or Leases()
         self.review_policy = review_policy or ReviewPolicy()
         self.tool_timeout = tool_timeout
+        if max_attempts < 1:
+            raise ValueError("tool_max_attempts must be positive")
         self.max_attempts = max_attempts
         self.rng = rng or random.Random()
         self._sleep = sleep or asyncio.sleep
@@ -491,6 +493,18 @@ class ActionPlug:
                 reason="planted drill, stopped before any tool ran",
                 code="drill_stopped",
             )
+        if EntryType.FAILED.value in types:
+            failed = next(entry for entry in mine if entry.type == EntryType.FAILED.value)
+            if failed.payload.get("line_released") or failed.payload.get("recovered"):
+                return ExecutionResult(
+                    verdict="failed",
+                    intent_id=intent.intent_id,
+                    replayed=True,
+                    code="tool_failed",
+                    line_id=failed.line_id,
+                    idempotency_key=failed.idempotency_key,
+                    reason=str(failed.payload.get("reason") or "reservation released"),
+                )
         if EntryType.INTENT.value in types:
             # An INTENT with no outcome is an open crash window. Only recovery may
             # resolve it, because only recovery asks the downstream what happened.
@@ -911,8 +925,8 @@ class ActionPlug:
                     timeout=self.tool_timeout,
                 )
                 break
-            except ToolTimeout as exc:
-                last_error = f"timeout: {exc}"
+            except (ToolTimeout, ToolTransientError, ToolPermanentError) as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
                 resolution = await reconcile.resolve(
                     adapter=adapter, idempotency_key=key, arguments=intent.arguments
                 )
@@ -937,15 +951,13 @@ class ActionPlug:
                     raise ReconciliationMismatch(
                         resolution.detail, intent_id=intent.intent_id, idempotency_key=key
                     ) from exc
-                if not resolution.may_run or attempts >= self.max_attempts:
+                if (
+                    isinstance(exc, ToolPermanentError)
+                    or not resolution.may_run
+                    or attempts >= self.max_attempts
+                ):
                     if resolution.state.status is KeyStatus.IN_PROGRESS:
-                        await self._record_mismatch(
-                            intent=intent,
-                            key=key,
-                            detail=resolution.detail or "downstream still working",
-                            actor_id=actor_id,
-                            entry_type=EntryType.FAILED,
-                        )
+                        # Keep the intent open for the reconciliation worker.
                         return ExecutionResult(
                             verdict="pending_downstream",
                             intent_id=intent.intent_id,
@@ -955,30 +967,10 @@ class ActionPlug:
                             idempotency_key=key,
                             attempts=attempts,
                         )
+                    if resolution.state.status not in {KeyStatus.UNKNOWN, KeyStatus.FAILED}:
+                        raise Undecidable("downstream effect remains uncertain") from exc
                     break
                 await self._backoff(attempts)
-            except ToolTransientError as exc:
-                last_error = f"transient: {exc}"
-                if attempts >= self.max_attempts:
-                    break
-                # Status first, then retry: never a blind retry after an error that
-                # might have landed.
-                resolution = await reconcile.resolve(
-                    adapter=adapter, idempotency_key=key, arguments=intent.arguments
-                )
-                if resolution.done:
-                    result = ToolResult(
-                        status="done",
-                        external_ref=resolution.state.external_ref,
-                        response=resolution.state.response,
-                        amount=intent.amount(),
-                        replayed=True,
-                    )
-                    break
-                await self._backoff(attempts)
-            except ToolPermanentError as exc:
-                last_error = f"refused: {exc}"
-                break
 
         if result is None:
             return await self._fail(
@@ -1109,15 +1101,8 @@ class ActionPlug:
         reason: str,
     ) -> ExecutionResult:
         """Record a failure and release the line only when nothing ran."""
-        adapter = self.registry.get(intent.tool)
         key = authorisation.idempotency_key
-        released = False
-        if key is not None:
-            resolution = await reconcile.resolve(
-                adapter=adapter, idempotency_key=key, arguments=intent.arguments
-            )
-            if resolution.state.status is KeyStatus.UNKNOWN and authorisation.reserved:
-                released = True
+        released = authorisation.reserved
 
         async with self.database.session(intent.workspace_id) as session:
             journal = JournalRepo(session, intent.workspace_id)
