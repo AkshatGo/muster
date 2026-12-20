@@ -73,7 +73,7 @@ from muster.journal.repo import (
     TaskRepo,
     WorkOrderRepo,
 )
-from muster.leases import Leases, work_order_lease_key
+from muster.leases import Leases, check_ownership, work_order_lease_key
 from muster.logging import get_logger
 from muster.plugs import reconcile
 from muster.plugs.tools import (
@@ -903,6 +903,7 @@ class ActionPlug:
         while attempts < self.max_attempts:
             attempts += 1
             hook(f"before_call_attempt_{attempts}")
+            await check_ownership()
             try:
                 result = await adapter.call(
                     arguments=dict(intent.arguments),

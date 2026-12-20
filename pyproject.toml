@@ -72,6 +72,7 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
 markers = [
+  "race: optionally use an empty PostgreSQL database and Redis",
   "chaos: long-running crash/failover suites",
   "integration: needs the API stack wired end to end",
   "slow: excluded from the fast feedback loop",

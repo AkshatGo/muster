@@ -122,6 +122,9 @@ class Database:
                 if workspace_id is not None:
                     await set_workspace(session, workspace_id)
                 yield session
+                from muster.leases import check_ownership
+
+                await check_ownership()
                 await session.commit()
             except BaseException:
                 await session.rollback()

@@ -13,6 +13,7 @@ test *more* faithful rather than less:
 
 from __future__ import annotations
 
+import os
 import random
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
@@ -53,11 +54,13 @@ def rng() -> random.Random:
 
 
 @pytest.fixture
-def settings() -> Settings:
+def settings(request: pytest.FixtureRequest) -> Settings:
+    url = os.getenv("MUSTER_RACE_DATABASE_URL") if request.node.get_closest_marker("race") else None
     return Settings(
         environment="test",
-        database_url="sqlite+aiosqlite:///:memory:",
-        use_redis=False,
+        database_url=url or "sqlite+aiosqlite:///:memory:",
+        use_redis=bool(url),
+        redis_url=os.environ["MUSTER_RACE_REDIS_URL"] if url else "redis://localhost:6379/0",
         model_provider="echo",
         dev_auth_enabled=True,
         docs_enabled=True,

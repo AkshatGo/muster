@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any, Protocol
-
-from muster.core.canonical import stable_id
 
 
 class LeaseError(RuntimeError):
@@ -42,7 +43,7 @@ class LocalLeases:
         async with self._guard:
             now = time.monotonic()
             holder = self._held.get(key)
-            if holder is not None and holder[1] > now and holder[0] != token:
+            if holder is not None and holder[1] > now:
                 return False
             self._held[key] = (token, now + ttl)
             return True
@@ -56,9 +57,10 @@ class LocalLeases:
     async def extend(self, key: str, *, token: str, ttl: float) -> bool:
         async with self._guard:
             holder = self._held.get(key)
-            if holder is None or holder[0] != token:
+            now = time.monotonic()
+            if holder is None or holder[0] != token or holder[1] <= now:
                 return False
-            self._held[key] = (token, time.monotonic() + ttl)
+            self._held[key] = (token, now + ttl)
             return True
 
 
@@ -91,6 +93,44 @@ class RedisLeases:
         return bool(await self.client.eval(self._EXTEND, 1, key, token, int(ttl * 1000)))
 
 
+@dataclass
+class _Ownership:
+    backend: LeaseBackend
+    key: str
+    token: str
+    ttl: float
+    lost: bool = False
+
+    async def renew(self) -> None:
+        if not self.lost:
+            try:
+                async with asyncio.timeout(self.ttl):
+                    if await self.backend.extend(self.key, token=self.token, ttl=self.ttl):
+                        return
+            except Exception as exc:
+                self.lost = True
+                raise LeaseError(f"cannot verify lease {self.key}") from exc
+        self.lost = True
+        raise LeaseError(f"lost lease {self.key}")
+
+    async def heartbeat(self) -> None:
+        while True:
+            await asyncio.sleep(self.ttl / 3)
+            try:
+                await self.renew()
+            except LeaseError:
+                return
+
+
+_held: ContextVar[tuple[_Ownership, ...]] = ContextVar("held_leases", default=())
+
+
+async def check_ownership() -> None:
+    """Revalidate every enclosing lease before a side effect or commit."""
+    for owner in _held.get():
+        await owner.renew()
+
+
 class Leases:
     """Facade with a context manager and a clear failure mode."""
 
@@ -103,8 +143,10 @@ class Leases:
         self, key: str, *, ttl: float | None = None, wait: float = 5.0, poll: float = 0.05
     ) -> AsyncIterator[str]:
         """Hold the lease for ``key``, waiting up to ``wait`` seconds for it."""
-        token = stable_id("LE", key, time.monotonic_ns())
-        lease_ttl = ttl or self.ttl
+        token = secrets.token_hex(24)
+        lease_ttl = self.ttl if ttl is None else ttl
+        if lease_ttl < 0.001:
+            raise ValueError("lease TTL must be at least one millisecond")
         deadline = time.monotonic() + wait
         while True:
             if await self.backend.acquire(key, token=token, ttl=lease_ttl):
@@ -112,9 +154,18 @@ class Leases:
             if time.monotonic() >= deadline:
                 raise LeaseError(f"lease {key} is held by another writer")
             await asyncio.sleep(poll)
+        owner = _Ownership(self.backend, key, token, lease_ttl)
+        scope = _held.set((*_held.get(), owner))
+        heartbeat = asyncio.create_task(owner.heartbeat())
         try:
             yield token
+            await owner.renew()
         finally:
+            _held.reset(scope)
+            owner.lost = True
+            heartbeat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await heartbeat
             with contextlib.suppress(Exception):
                 await self.backend.release(key, token=token)
 

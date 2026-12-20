@@ -39,6 +39,7 @@ def _intent(index: int, line: Any, task_id: str, work_order_id: str) -> Intent:
     )
 
 
+@pytest.mark.race
 async def test_concurrent_intents_cannot_both_take_the_last_use(
     runtime: Any, signed_work_order: dict[str, Any], ledger: LedgerToolAdapter
 ) -> None:
@@ -61,7 +62,18 @@ async def test_concurrent_intents_cannot_both_take_the_last_use(
     assert len(executed) == 1, [getattr(item, "verdict", repr(item)) for item in results]
     assert ledger.effect_count == 1
 
-    after = await runtime.work_orders.get(workspace_id="ws_test", work_order_id=work_order.id)
+    from muster.journal.repo import WorkOrderRepo
+    from muster.leases import RedisLeases
+
+    if not runtime.database.is_sqlite:
+        assert isinstance(runtime.action_plug.leases.backend, RedisLeases)
+    async with runtime.database.read_session("ws_test") as session:
+        after = await WorkOrderRepo(session, "ws_test").get(work_order.id)
+    assert (
+        await runtime.audit.verify_task(
+            workspace_id="ws_test", task_id=signed_work_order["task_id"]
+        )
+    )["ok"]
     consumed = sum(item.uses - item.uses_left for item in after.lines)
     assert consumed == 1
 
@@ -360,3 +372,48 @@ async def test_a_lease_lost_mid_flight_cannot_cause_a_second_payment(
     executed = [item for item in results if not isinstance(item, BaseException) and item.executed]
     assert len(executed) == 1, [getattr(item, "verdict", repr(item)) for item in results]
     assert ledger.effect_count == 1
+
+
+async def test_frozen_clock_excludes_writer(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "muster.leases.time", SimpleNamespace(monotonic=lambda: 1, monotonic_ns=lambda: 1)
+    )
+    leases = Leases()
+    async with leases.hold("key") as first:
+        with pytest.raises(LeaseError):
+            async with leases.hold("key", wait=0):
+                pytest.fail("second writer entered")
+    async with leases.hold("key") as second:
+        assert first != second
+
+
+async def test_heartbeat_keeps_long_operation_exclusive() -> None:
+    leases = Leases(ttl=0.3)
+    async with leases.hold("key"):
+        await asyncio.sleep(0.7)
+        with pytest.raises(LeaseError):
+            async with leases.hold("key", wait=0):
+                pytest.fail("lease expired")
+
+
+async def test_stale_commit_rolls_back(database: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from sqlalchemy import text
+
+    now = 0.0
+    monkeypatch.setattr("muster.leases.time", SimpleNamespace(monotonic=lambda: now))
+    backend = LocalLeases()
+    async with database.session() as session:
+        await session.execute(text("CREATE TABLE lease_probe (n INTEGER)"))
+    with pytest.raises(LeaseError, match="lost lease"):
+        async with Leases(backend).hold("key") as token, database.session() as session:
+            await session.execute(text("INSERT INTO lease_probe VALUES (1)"))
+            now = 31
+            assert not await backend.extend("key", token=token, ttl=30)
+            assert await backend.acquire("key", token="successor", ttl=30)
+    assert await backend.extend("key", token="successor", ttl=30)
+    async with database.read_session() as session:
+        assert await session.scalar(text("SELECT count(*) FROM lease_probe")) == 0
