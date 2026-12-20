@@ -101,7 +101,12 @@ async def run_harness(
     baseline_path: Path = BASELINE_PATH,
     seed: int = 20261202,
 ) -> dict[str, Any]:
-    scenarios: list[Scenario] = load_all(attacks_dir or DEFAULT_ATTACKS_DIR)
+    try:
+        scenarios: list[Scenario] = load_all(attacks_dir or DEFAULT_ATTACKS_DIR)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise SystemExit(
+            f"invalid scenario corpus in {attacks_dir or DEFAULT_ATTACKS_DIR}: {exc}"
+        ) from exc
     if held_out_only:
         scenarios = [scenario for scenario in scenarios if scenario.held_out]
     if not scenarios:

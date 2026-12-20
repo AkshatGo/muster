@@ -84,13 +84,10 @@ def build_runtime(
 
     if leases is None:
         if settings.use_redis and not settings.sqlite:
-            try:
-                from redis.asyncio import Redis
+            from redis.asyncio import Redis
 
-                redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
-                leases = Leases(RedisLeases(redis_client))
-            except Exception:
-                leases = Leases()
+            redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
+            leases = Leases(RedisLeases(redis_client))
         else:
             leases = Leases()
 

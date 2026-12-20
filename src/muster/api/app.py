@@ -86,6 +86,8 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
 
                 worker = Worker(runtime=built)
                 worker_task = asyncio.create_task(worker.run())
+                app.state.worker = worker
+                app.state.worker_task = worker_task
                 logger.info("embedded worker started")
 
         prepare_task: asyncio.Task[None] | None = None
@@ -215,18 +217,38 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
         """Readiness means the journal is writable. If it is not, Muster fails closed."""
         ready: asyncio.Event | None = getattr(request.app.state, "ready", None)
         if ready is not None and not ready.is_set():
-            reason = request.app.state.prepare_error or "applying migrations and bootstrap"
+            reason = (
+                "preparation failed"
+                if request.app.state.prepare_error
+                else "applying migrations and bootstrap"
+            )
             return JSONResponse(status_code=503, content={"status": "starting", "reason": reason})
         built: Runtime = request.app.state.runtime
         try:
-            async with built.database.read_session() as session:
-                from sqlalchemy import text
+            from sqlalchemy import text
 
-                await session.execute(text("SELECT 1"))
-        except Exception as exc:
-            return JSONResponse(
-                status_code=503, content={"status": "not ready", "reason": str(exc)[:200]}
-            )
+            reason = "database write check failed"
+            async with asyncio.timeout(3):
+                async with built.database.read_session() as session:
+                    # Exercise write permissions and read-only replicas without changing data.
+                    await session.execute(text("UPDATE workspaces SET name = name WHERE 1=0"))
+                    await session.rollback()
+                if built.redis is not None:
+                    reason = "Redis unavailable"
+                    if not await built.redis.ping():
+                        raise RuntimeError(reason)
+                reason = "worker unavailable"
+                if built.settings.embedded_worker:
+                    state = request.app.state
+                    if state.worker_task.done() or not state.worker.healthy():
+                        raise RuntimeError(reason)
+                elif built.settings.require_worker_heartbeat:
+                    from muster.worker.loops import heartbeat_keys
+
+                    if built.redis is None or not all(await built.redis.mget(heartbeat_keys())):
+                        raise RuntimeError(reason)
+        except Exception:
+            return JSONResponse(status_code=503, content={"status": "not ready", "reason": reason})
         return JSONResponse(content={"status": "ready"})
 
     @app.get("/metrics", include_in_schema=False)

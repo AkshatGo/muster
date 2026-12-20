@@ -266,6 +266,11 @@ async def test_the_router_builds_a_work_order_from_stripe() -> None:
 async def test_the_router_falls_back_and_fails_closed() -> None:
     fallback = StaticRecordFetcher({"stripe_refunds": [{"id": "seeded"}]})
     fetcher = ConnectorRecordFetcher(settings=Settings(environment="test"), fallback=fallback)
+    for query in ("strpie:charges", "stripe:", "unknown-name:records"):
+        with pytest.raises(ConnectorError):
+            await fetcher.fetch(
+                source=_stripe_source().model_copy(update={"query": query}), workspace_id="ws"
+            )
     plain = _stripe_source().model_copy(update={"query": "seeded queue"})
     assert await fetcher.fetch(source=plain, workspace_id="ws") == [{"id": "seeded"}]
     with pytest.raises(ConnectorError, match="not configured"):

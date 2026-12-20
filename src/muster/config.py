@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     model_provider: Literal["echo", "litellm", "passthrough"] = "echo"
     model_upstream_base_url: str | None = None
     model_upstream_api_key: SecretStr | None = None
+    model_fallback_base_url: str | None = None
+    model_fallback_api_key: SecretStr | None = None
+    require_worker_heartbeat: bool = False
     replay_cache_enabled: bool = True
     replay_cache_ttl: timedelta = timedelta(hours=24)
 

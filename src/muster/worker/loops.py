@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import random
+import time
 from dataclasses import dataclass
 from datetime import UTC, timedelta
 from typing import Any
@@ -41,6 +42,13 @@ class WorkerConfig:
     once: bool = False
 
 
+STEPS = ("expire_cards", "deliver_webhooks", "recompute_steering", "reconcile_open")
+
+
+def heartbeat_keys() -> list[str]:
+    return [f"muster:worker:{name}" for name in STEPS]
+
+
 class Worker:
     """Runs the loops until cancelled."""
 
@@ -55,6 +63,13 @@ class Worker:
         self.config = config or WorkerConfig()
         self._client = client
         self._stopping = asyncio.Event()
+        self._deadlines: dict[str, float] = {}
+
+    def healthy(self) -> bool:
+        now = time.monotonic()
+        return not self._stopping.is_set() and all(
+            self._deadlines.get(name, 0) > now for name in STEPS
+        )
 
     async def workspaces(self) -> list[str]:
         async with self.runtime.database.read_session() as session:
@@ -101,6 +116,10 @@ class Worker:
         while not self._stopping.is_set():
             try:
                 await step()
+                ttl = max(30, int(3 * interval))
+                self._deadlines[step.__name__] = time.monotonic() + ttl
+                if self.runtime.settings.require_worker_heartbeat and self.runtime.redis:
+                    await self.runtime.redis.set(f"muster:worker:{step.__name__}", "ok", ex=ttl)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

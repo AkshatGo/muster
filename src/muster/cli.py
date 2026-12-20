@@ -252,13 +252,15 @@ def demo(
     runtime = demo_runtime()
 
     async def run() -> None:
-        await runtime.database.create_all()
-        result = await run_demo(runtime)
-        if json_output:
-            console.print_json(data=result)
-        else:
-            _print_demo(result)
-        await runtime.aclose()
+        try:
+            await runtime.database.create_all()
+            result = await run_demo(runtime)
+            if json_output:
+                console.print_json(data=result)
+            else:
+                _print_demo(result)
+        finally:
+            await runtime.aclose()
 
     asyncio.run(run())
 

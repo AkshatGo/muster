@@ -15,6 +15,7 @@ the published Anthropic API rates. Cached input reads are billed at a tenth of i
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -27,7 +28,7 @@ from muster.clock import SYSTEM_CLOCK, Clock
 from muster.config import Settings, get_settings
 from muster.core.cost import BreakerPolicy, BreakerState, CostPolicy, ModelPrice, check_breaker
 from muster.core.money import micro
-from muster.errors import BreakerTripped, ConfigError
+from muster.errors import BreakerTripped, ConfigError, Undecidable
 from muster.journal.chain import EntryType
 from muster.journal.db import Database
 from muster.journal.repo import JournalRepo, ReplayCacheRepo, TaskRepo
@@ -226,9 +227,11 @@ class PassthroughProvider(ModelProvider):
         api_key: str | None,
         client: httpx.AsyncClient | None = None,
         timeout: float = 120.0,
+        fallback: PassthroughProvider | None = None,
     ) -> None:
         if not base_url:
             raise ConfigError("the passthrough provider needs MUSTER_MODEL_UPSTREAM_BASE_URL")
+        self.fallback = fallback
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.timeout = timeout
@@ -240,6 +243,31 @@ class PassthroughProvider(ModelProvider):
         return self._client
 
     async def complete(self, call: ModelCall) -> ModelReply:
+        for attempt in range(3):
+            delay = 0.25 * 2**attempt
+            try:
+                return await self._complete_once(call)
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if status not in {429, 502, 503, 504}:
+                    raise Undecidable("model upstream rejected request", status=status) from None
+                retry = exc.response.headers.get("retry-after")
+                if retry:
+                    if not retry.isdecimal() or len(retry) > 2 or int(retry) > 5:
+                        break
+                    delay = max(delay, float(retry))
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                pass
+            except (httpx.TransportError, ValueError, TypeError, AttributeError):
+                # A read timeout can follow a billable completion. Avoid replay.
+                raise Undecidable("model upstream response unavailable") from None
+            if attempt < 2:
+                await asyncio.sleep(delay)
+        if self.fallback:
+            return await self.fallback.complete(call)
+        raise Undecidable("model upstream temporarily unavailable")
+
+    async def _complete_once(self, call: ModelCall) -> ModelReply:
         client = await self._http()
         if call.wire == "anthropic":
             payload: dict[str, Any] = {
@@ -316,6 +344,8 @@ class PassthroughProvider(ModelProvider):
         )
 
     async def aclose(self) -> None:
+        if self.fallback:
+            await self.fallback.aclose()
         if self._client is not None:
             await self._client.aclose()
             self._client = None
@@ -333,6 +363,14 @@ def build_provider(settings: Settings | None = None) -> ModelProvider:
     if settings.model_provider == "passthrough":
         return PassthroughProvider(
             base_url=settings.model_upstream_base_url or "",
+            fallback=PassthroughProvider(
+                base_url=settings.model_fallback_base_url,
+                api_key=settings.model_fallback_api_key.get_secret_value()
+                if settings.model_fallback_api_key
+                else None,
+            )
+            if settings.model_fallback_base_url
+            else None,
             api_key=(
                 settings.model_upstream_api_key.get_secret_value()
                 if settings.model_upstream_api_key

@@ -85,7 +85,9 @@ class ConnectorRecordFetcher(RecordFetcher):
         self, *, source: RecordSource, workspace_id: str, limit: int = 100
     ) -> list[dict[str, Any]]:
         parsed = parse_query(source.query)
-        if parsed is None or parsed.connector not in {"stripe", "shopify", "erp"}:
+        if parsed is None:
+            if ":" in source.query:
+                raise ConnectorError("malformed connector query")
             return await self.fallback.fetch(source=source, workspace_id=workspace_id, limit=limit)
         return await self.connector(parsed.connector).records(parsed.resource, parsed.params, limit)
 
