@@ -16,6 +16,7 @@ the published Anthropic API rates. Cached input reads are billed at a tenth of i
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ from muster.errors import BreakerTripped, ConfigError, Undecidable
 from muster.journal.chain import EntryType
 from muster.journal.db import Database
 from muster.journal.repo import JournalRepo, ReplayCacheRepo, TaskRepo
+from muster.leases import Leases, task_lease_key
 from muster.logging import get_logger
 from muster.telemetry import BREAKER_TRIPS
 from muster.webhooks.emitter import EventEmitter, WebhookEvent
@@ -104,6 +106,8 @@ class ModelCall:
             "tools": self.tools,
             "max_tokens": self.max_tokens,
             "wire": self.wire,
+            "temperature": self.temperature,
+            "extra": self.extra,
         }
 
 
@@ -279,6 +283,8 @@ class PassthroughProvider(ModelProvider):
                 payload["system"] = call.system
             if call.tools:
                 payload["tools"] = call.tools
+            if call.temperature is not None:
+                payload["temperature"] = call.temperature
             payload.update(call.extra)
             headers = {
                 "content-type": "application/json",
@@ -289,6 +295,8 @@ class PassthroughProvider(ModelProvider):
             response = await client.post("/v1/messages", json=payload, headers=headers)
             response.raise_for_status()
             data = response.json()
+            if not isinstance(data.get("content"), list) or not data["content"]:
+                raise Undecidable("invalid model upstream response")
             usage = data.get("usage") or {}
             text = "".join(
                 block.get("text", "")
@@ -325,8 +333,15 @@ class PassthroughProvider(ModelProvider):
         response = await client.post("/v1/chat/completions", json=payload, headers=headers)
         response.raise_for_status()
         data = response.json()
-        choice = (data.get("choices") or [{}])[0]
-        message = choice.get("message") or {}
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise Undecidable("invalid model upstream response")
+        choice = choices[0]
+        message = choice.get("message")
+        if not isinstance(message, dict) or not any(
+            field in message for field in ("content", "tool_calls", "refusal", "function_call")
+        ):
+            raise Undecidable("invalid model upstream response")
         usage = data.get("usage") or {}
         return ModelReply(
             text=str(message.get("content") or ""),
@@ -397,6 +412,7 @@ class ModelPlug:
         *,
         database: Database,
         provider: ModelProvider | None = None,
+        leases: Leases | None = None,
         cost_policy: CostPolicy | None = None,
         breaker_policy: BreakerPolicy | None = None,
         settings: Settings | None = None,
@@ -405,6 +421,7 @@ class ModelPlug:
         self.settings = settings or get_settings()
         self.database = database
         self.provider = provider or build_provider(self.settings)
+        self.leases = leases or Leases()
         self.cost_policy = cost_policy or CostPolicy(
             loaded_wage_per_hour=self.settings.loaded_wage_per_hour,
             prices=DEFAULT_PRICES,
@@ -425,9 +442,16 @@ class ModelPlug:
         actor_id: str = "agent",
     ) -> PlugResult:
         """One model call, costed, journalled and subject to the breaker."""
+        # Serialize the breaker check, provider call and spend update for a task.
+        async with self.leases.hold(task_lease_key(workspace_id, task_id), wait=10):
+            return await self._complete(workspace_id, task_id, call, actor_id)
+
+    async def _complete(
+        self, workspace_id: str, task_id: str, call: ModelCall, actor_id: str
+    ) -> PlugResult:
         started = time.monotonic()
 
-        async with self.database.read_session(workspace_id) as session:
+        async with self.database.session(workspace_id) as session:
             tasks = TaskRepo(session, workspace_id)
             task = await tasks.ensure(task_id)
             if task.status == "TRIPPED":
@@ -436,8 +460,16 @@ class ModelPlug:
                 )
             budget = task.budget_usd
 
-        cache_key = ReplayCacheRepo.key_for(call.cache_payload())
         if self.settings.replay_cache_enabled:
+            # Preserve JSON number/string distinctions for sampling and tool schemas.
+            cache_key = ReplayCacheRepo.key_for(
+                {
+                    "task": task_id,
+                    "provider": self.provider.name,
+                    "endpoint": getattr(self.provider, "base_url", None),
+                    "request": json.dumps(call.cache_payload(), sort_keys=True, allow_nan=False),
+                }
+            )
             async with self.database.session(workspace_id) as session:
                 cache = ReplayCacheRepo(session, workspace_id)
                 hit = await cache.get(cache_key, now=self.clock.now())

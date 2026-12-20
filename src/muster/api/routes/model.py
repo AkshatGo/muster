@@ -7,15 +7,17 @@ from cache, and a looping agent is stopped by the breaker rather than by a bill.
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from muster.api.deps import PrincipalDep, RuntimeDep
 from muster.core.canonical import canonical_json
 from muster.plugs.model import (
+    ModelCall,
     anthropic_stream_events,
     from_anthropic_request,
     from_openai_request,
@@ -28,6 +30,36 @@ from muster.telemetry import MODEL_SPEND
 router = APIRouter(prefix="/v1", tags=["model plug"])
 
 TASK_HEADER = "x-muster-task"
+
+
+async def _parse_call(
+    request: Request, task: str | None, *, anthropic: bool
+) -> tuple[ModelCall, str]:
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError
+        messages = body.get("messages")
+        tools = body.get("tools") or []
+        if not isinstance(messages, list) or not messages or not isinstance(tools, list):
+            raise ValueError
+        if not all(isinstance(item, dict) for item in [*messages, *tools]):
+            raise ValueError
+        if not isinstance(body.get("stream", False), bool):
+            raise ValueError
+        if type(body.get("max_tokens", 1)) is not int or body.get("max_tokens", 1) < 1:
+            raise ValueError
+        if body.get("temperature") is not None and type(body["temperature"]) not in (int, float):
+            raise ValueError
+        json.dumps(body, allow_nan=False)
+        call = from_anthropic_request(body) if anthropic else from_openai_request(body)
+        user = (body.get("metadata") or {}).get("user_id") if anthropic else body.get("user")
+        task_id = task or str(user or "task_unassigned")
+        if len(task_id) > 64 or len(call.model) > 120:
+            raise ValueError
+        return call, task_id
+    except (ValueError, TypeError, AttributeError, OverflowError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid model request") from exc
 
 
 @router.post("/chat/completions")
@@ -44,9 +76,7 @@ async def chat_completions(
     breaker before anything reaches the agent -- so a streaming client works unchanged,
     and nothing is handed back that the gate has not accounted for.
     """
-    body = await request.json()
-    call = from_openai_request(body)
-    task_id = x_muster_task or str(body.get("user") or "task_unassigned")
+    call, task_id = await _parse_call(request, x_muster_task, anthropic=False)
     result = await runtime.agents.complete(
         workspace_id=principal.workspace_id,
         task_id=task_id,
@@ -81,9 +111,7 @@ async def anthropic_messages(
     x_muster_task: str | None = Header(default=None),
 ) -> Any:
     """Anthropic Messages-compatible, with the same accounting and breaker."""
-    body = await request.json()
-    call = from_anthropic_request(body)
-    task_id = x_muster_task or str(body.get("metadata", {}).get("user_id") or "task_unassigned")
+    call, task_id = await _parse_call(request, x_muster_task, anthropic=True)
     result = await runtime.agents.complete(
         workspace_id=principal.workspace_id,
         task_id=task_id,

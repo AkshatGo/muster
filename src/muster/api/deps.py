@@ -112,6 +112,7 @@ def build_runtime(
     )
     model_plug = ModelPlug(
         database=database,
+        leases=leases,
         provider=provider,
         cost_policy=cost_policy,
         breaker_policy=BreakerPolicy(

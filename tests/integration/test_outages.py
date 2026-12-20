@@ -136,3 +136,60 @@ async def test_redis_acquisition_failure_is_safe() -> None:
             pytest.fail("entered without coordination")
     assert caught.value.http_status == 503
     assert "private" not in str(caught.value.to_dict())
+
+
+@pytest.mark.parametrize("path", ["/v1/messages", "/v1/chat/completions"])
+async def test_invalid_model_requests_are_client_errors(api: httpx.AsyncClient, path: str) -> None:
+    for data in (
+        "{",
+        "null",
+        "[]",
+        '{"messages":[null]}',
+        '{"messages":[{}],"max_tokens":-1}',
+        '{"messages":[{}],"temperature":NaN}',
+    ):
+        assert (await api.post(path, content=data)).status_code == 422
+
+
+@pytest.mark.parametrize("wire", ["openai", "anthropic"])
+async def test_invalid_success_response_is_not_a_completion(wire: str) -> None:
+    import json
+
+    def invalid(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["temperature"] == 0.25
+        return httpx.Response(200, json={"error": "private"})
+
+    async with httpx.AsyncClient(
+        base_url="https://provider.test", transport=httpx.MockTransport(invalid)
+    ) as client:
+        provider = PassthroughProvider(
+            base_url="https://provider.test", api_key=None, client=client
+        )
+        with pytest.raises(Undecidable):
+            await provider.complete(
+                ModelCall(model="test", messages=[], wire=wire, temperature=0.25)
+            )
+
+
+async def test_model_cache_respects_task_and_sampling(runtime: Any) -> None:
+    import asyncio
+
+    async def complete(task: str, temperature: float, top_p: float) -> bool:
+        result = await runtime.model_plug.complete(
+            workspace_id="ws_test",
+            task_id=task,
+            call=ModelCall(
+                model="claude-opus-5",
+                messages=[{"role": "user", "content": "hello"}],
+                temperature=temperature,
+                extra={"top_p": top_p},
+            ),
+        )
+        return bool(result.replayed)
+
+    replies = await asyncio.gather(*(complete("a", 0.25, 0.9) for _ in range(5)))
+    assert replies.count(False) == 1
+    assert not await complete("a", 0.5, 0.9)
+    assert not await complete("a", 0.5, 0.8)
+    assert not await complete("b", 0.5, 0.8)
+    assert (await runtime.audit.verify_task(workspace_id="ws_test", task_id="a"))["ok"]
