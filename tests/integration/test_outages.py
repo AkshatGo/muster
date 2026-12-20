@@ -193,3 +193,73 @@ async def test_model_cache_respects_task_and_sampling(runtime: Any) -> None:
     assert not await complete("a", 0.5, 0.8)
     assert not await complete("b", 0.5, 0.8)
     assert (await runtime.audit.verify_task(workspace_id="ws_test", task_id="a"))["ok"]
+
+
+async def test_webhook_registration_and_disabled_delivery(
+    api: httpx.AsyncClient, runtime: Any
+) -> None:
+    from muster.journal.repo import WebhookRepo
+
+    body = {"url": "https://hook.test/events", "events": ["card.created"]}
+    response = await api.post("/v1/webhooks", json=body)
+    assert response.status_code == 201
+    endpoint_id = response.json()["endpoint_id"]
+    assert (await api.post("/v1/webhooks", json=body)).status_code == 409
+    listing = (await api.get("/v1/webhooks")).json()
+    assert [item["id"] for item in listing["endpoints"]] == [endpoint_id]
+    async with runtime.database.session("ws_test") as session:
+        repo = WebhookRepo(session, "ws_test")
+        endpoint = await repo.endpoint(endpoint_id)
+        await repo.enqueue(
+            endpoint_id=endpoint.id, event="card.created", payload={}, now=runtime.clock.now()
+        )
+        endpoint.disabled_at = runtime.clock.now()
+    client = AsyncMock()
+    assert await Worker(runtime=runtime, client=client).deliver_webhooks() == 0
+    client.post.assert_not_called()
+    assert (await api.get("/v1/webhooks")).json()["queued_deliveries"] == 0
+
+
+async def test_overlapping_workers_and_retry_id(api: httpx.AsyncClient, runtime: Any) -> None:
+    import asyncio
+    from datetime import timedelta
+
+    from muster.journal.repo import WebhookRepo
+
+    async with runtime.database.session("ws_test") as session:
+        repo = WebhookRepo(session, "ws_test")
+        endpoint = await repo.add_endpoint(
+            url="https://hook.test/events", events=["*"], secret="s" * 32
+        )
+        delivery = await repo.enqueue(
+            endpoint_id=endpoint.id, event="card.created", payload={}, now=runtime.clock.now()
+        )
+
+    ids = []
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def send(request: httpx.Request) -> httpx.Response:
+        ids.append(request.headers["X-Muster-Delivery"])
+        entered.set()
+        await release.wait()
+        return httpx.Response(503 if len(ids) == 1 else 200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        first, second = (
+            Worker(runtime=runtime, client=client),
+            Worker(runtime=runtime, client=client),
+        )
+        sending = asyncio.create_task(first.deliver_webhooks())
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=3)
+            assert await asyncio.wait_for(second.deliver_webhooks(), timeout=3) == 0
+        finally:
+            release.set()
+            await sending
+        assert ids == [delivery.id]
+        assert (await api.get("/v1/webhooks")).json()["queued_deliveries"] == 1
+        runtime.clock.advance(timedelta(minutes=2))
+        assert await second.deliver_webhooks() == 1
+        assert ids == [delivery.id, delivery.id]
+        assert (await api.get("/v1/webhooks")).json()["queued_deliveries"] == 0

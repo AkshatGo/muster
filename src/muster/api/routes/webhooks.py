@@ -18,7 +18,7 @@ router = APIRouter(prefix="/v1/webhooks", tags=["webhooks"])
 async def register(
     body: WebhookRequest, runtime: RuntimeDep, principal: PrincipalDep
 ) -> dict[str, Any]:
-    """Register a signed callback. The secret is returned once and not stored in clear."""
+    """Register a signed callback. The secret is returned only at registration."""
     principal.require("admin")
     secret = body.secret or secrets.token_urlsafe(32)
     async with runtime.database.session(principal.workspace_id) as session:
@@ -42,12 +42,12 @@ async def list_endpoints(runtime: RuntimeDep, principal: PrincipalDep) -> dict[s
     principal.require("admin")
     async with runtime.database.read_session(principal.workspace_id) as session:
         repo = WebhookRepo(session, principal.workspace_id)
-        endpoints = await repo.endpoints("*")
-        pending = await repo.due(now=runtime.clock.now(), limit=100)
+        endpoints = await repo.endpoints()
+        pending = await repo.pending_count()
     return {
         "endpoints": [
             {"id": item.id, "url": item.url, "events": (item.events or {}).get("events", [])}
             for item in endpoints
         ],
-        "queued_deliveries": len(pending),
+        "queued_deliveries": pending,
     }

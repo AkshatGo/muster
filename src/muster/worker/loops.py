@@ -17,6 +17,7 @@ from muster.core.canonical import canonical_json
 from muster.errors import MusterError, NotFound
 from muster.journal.chain import EntryType
 from muster.journal.repo import JournalRepo, TaskRepo, WebhookRepo, WorkspaceRepo
+from muster.leases import LeaseBusy
 from muster.logging import configure, get_logger
 from muster.plugs.recovery import ATTEMPT_ENDS
 from muster.telemetry import CARDS_OPEN, WEBHOOK_DELIVERIES
@@ -177,64 +178,80 @@ class Worker:
         delivered = 0
         client = await self._http()
         for workspace_id in await self.workspaces():
-            async with self.runtime.database.session(workspace_id) as session:
-                repo = WebhookRepo(session, workspace_id)
-                due = await repo.due(now=self.runtime.clock.now(), limit=50)
-                for delivery in due:
-                    endpoint = await repo.endpoint(delivery.endpoint_id)
-                    body = canonical_json(delivery.payload, allow_floats=True)
-                    timestamp = str(int(self.runtime.clock.now().timestamp()))
-                    signature = sign_payload(secret=endpoint.secret, timestamp=timestamp, body=body)
-                    attempts = delivery.attempts + 1
-                    ok, error = await self._send(
-                        client,
-                        workspace_id=workspace_id,
-                        url=endpoint.url,
-                        event=delivery.event,
-                        payload=delivery.payload,
-                        body=body,
-                        signature=signature,
-                        timestamp=timestamp,
-                    )
-
-                    if ok:
-                        await repo.mark(
-                            delivery_id=delivery.id,
-                            status="DELIVERED",
-                            attempts=attempts,
-                            error=None,
-                        )
-                        WEBHOOK_DELIVERIES.labels("delivered").inc()
-                        delivered += 1
-                        continue
-
-                    if attempts >= self.config.webhook_max_attempts:
-                        await repo.mark(
-                            delivery_id=delivery.id,
-                            status="FAILED",
-                            attempts=attempts,
-                            error=error,
-                        )
-                        WEBHOOK_DELIVERIES.labels("failed").inc()
-                        logger.error("webhook gave up", delivery_id=delivery.id, attempts=attempts)
-                        continue
-
-                    backoff = min(2**attempts, 600) * (0.5 + random.random())
-                    await repo.mark(
-                        delivery_id=delivery.id,
-                        status="RETRY",
-                        attempts=attempts,
-                        error=error,
-                        next_try=self.runtime.clock.now() + timedelta(seconds=backoff),
-                    )
-                    WEBHOOK_DELIVERIES.labels("retry").inc()
+            async with self.runtime.database.read_session(workspace_id) as session:
+                due = await WebhookRepo(session, workspace_id).due(now=self.runtime.clock.now())
+            for item in due:
+                try:
+                    async with self.runtime.leases.hold(f"muster:delivery:{item.id}", wait=0):
+                        delivered += await self._deliver_one(client, workspace_id, item.id)
+                except LeaseBusy:
+                    continue
         return delivered
+
+    async def _deliver_one(
+        self, client: httpx.AsyncClient, workspace_id: str, delivery_id: str
+    ) -> int:
+        # Recheck after acquiring ownership. Another worker may have sent this
+        # item since the batch was read. No database transaction spans the HTTP call.
+        async with self.runtime.database.read_session(workspace_id) as session:
+            repo = WebhookRepo(session, workspace_id)
+            delivery = await repo.pending(delivery_id, now=self.runtime.clock.now())
+            if delivery is None:
+                return 0
+            try:
+                endpoint = await repo.endpoint(delivery.endpoint_id)
+            except NotFound:
+                endpoint = None
+
+        attempts = delivery.attempts
+        next_try = None
+        error: str | None
+        if endpoint is None or endpoint.disabled_at is not None:
+            status, error = "FAILED", "endpoint disabled or removed"
+        else:
+            body = canonical_json(delivery.payload, allow_floats=True)
+            timestamp = str(int(self.runtime.clock.now().timestamp()))
+            signature = sign_payload(secret=endpoint.secret, timestamp=timestamp, body=body)
+            attempts += 1
+            ok, error = await self._send(
+                client,
+                workspace_id=workspace_id,
+                delivery_id=delivery.id,
+                url=endpoint.url,
+                event=delivery.event,
+                payload=delivery.payload,
+                body=body,
+                signature=signature,
+                timestamp=timestamp,
+            )
+            if ok:
+                status = "DELIVERED"
+            elif attempts >= self.config.webhook_max_attempts:
+                status = "FAILED"
+            else:
+                status = "RETRY"
+                backoff = min(2**attempts, 600) * (0.5 + random.random())
+                next_try = self.runtime.clock.now() + timedelta(seconds=backoff)
+
+        async with self.runtime.database.session(workspace_id) as session:
+            await WebhookRepo(session, workspace_id).mark(
+                delivery_id=delivery.id,
+                status=status,
+                attempts=attempts,
+                error=error,
+                next_try=next_try,
+            )
+        WEBHOOK_DELIVERIES.labels(status.lower()).inc()
+        if status == "FAILED":
+            logger.error("webhook gave up", delivery_id=delivery.id, attempts=attempts)
+        return int(status == "DELIVERED")
 
     async def _send(
         self,
         client: httpx.AsyncClient,
         *,
         workspace_id: str,
+        delivery_id: str,
         url: str,
         event: str,
         payload: dict[str, Any],
@@ -258,15 +275,17 @@ class Worker:
                     content=body,
                     headers={
                         "content-type": "application/json",
+                        "X-Muster-Delivery": delivery_id,
                         SIGNATURE_HEADER: signature,
                         TIMESTAMP_HEADER: timestamp,
                         EVENT_HEADER: event,
                     },
                     timeout=self.config.webhook_timeout,
                 )
-        except (httpx.HTTPError, MusterError) as exc:
-            return False, str(exc)[:300]
-        if response.status_code < 300:
+        except (httpx.HTTPError, httpx.InvalidURL, MusterError, ValueError) as exc:
+            # Some destination URLs include credentials. Never persist them in errors.
+            return False, type(exc).__name__
+        if response.is_success:
             return True, None
         return False, f"HTTP {response.status_code}"
 

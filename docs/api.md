@@ -133,7 +133,10 @@ To verify an export outside Muster: drop the `signature` field, recompute canoni
 
 Each delivery carries `X-Muster-Signature: hex(HMAC-SHA256(secret, "<timestamp>.<body>"))`
 and `X-Muster-Timestamp`. Verify both, and reject a stale timestamp. Deliveries go through
-an outbox with recorded attempts and backoff — queued is not delivered.
+an outbox with recorded attempts and backoff. HTTP callbacks include a stable
+`X-Muster-Delivery` identifier across retries. Delivery is at least once. A worker
+can stop after a successful send and before recording the result, so receivers
+should handle duplicate events idempotently.
 
 ## MCP
 

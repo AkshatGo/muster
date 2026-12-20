@@ -1476,10 +1476,13 @@ class WebhookRepo:
             secret=secret,
         )
         self.session.add(row)
-        await self.session.flush()
+        try:
+            await self.session.flush()
+        except IntegrityError as exc:
+            raise Conflict("webhook endpoint already registered") from exc
         return row
 
-    async def endpoints(self, event: str) -> list[WebhookEndpoint]:
+    async def endpoints(self, event: str | None = None) -> list[WebhookEndpoint]:
         rows = list(
             (
                 await self.session.execute(
@@ -1493,7 +1496,8 @@ class WebhookRepo:
         return [
             row
             for row in rows
-            if event in (row.events or {}).get("events", ["*"])
+            if event is None
+            or event in (row.events or {}).get("events", ["*"])
             or "*" in (row.events or {}).get("events", [])
         ]
 
@@ -1550,6 +1554,29 @@ class WebhookRepo:
                     .limit(limit)
                 )
             ).scalars()
+        )
+
+    async def pending(self, delivery_id: str, *, now: datetime) -> WebhookDelivery | None:
+        return await self.session.scalar(
+            select(WebhookDelivery).where(
+                WebhookDelivery.workspace_id == self.workspace_id,
+                WebhookDelivery.id == delivery_id,
+                WebhookDelivery.status.in_(("QUEUED", "RETRY")),
+                WebhookDelivery.next_try <= now,
+            )
+        )
+
+    async def pending_count(self) -> int:
+        return int(
+            await self.session.scalar(
+                select(func.count())
+                .select_from(WebhookDelivery)
+                .where(
+                    WebhookDelivery.workspace_id == self.workspace_id,
+                    WebhookDelivery.status.in_(("QUEUED", "RETRY")),
+                )
+            )
+            or 0
         )
 
     async def mark(
