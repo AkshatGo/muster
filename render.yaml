@@ -32,6 +32,9 @@ services:
     healthCheckPath: /readyz
     autoDeploy: true
     envVars:
+      # Demo only. See render.production.yaml for the always-on stack.
+      - key: MUSTER_MODEL_PROVIDER
+        value: echo
       - key: MUSTER_ENVIRONMENT
         value: production
       - key: MUSTER_DATABASE_URL

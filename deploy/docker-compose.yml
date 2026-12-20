@@ -23,6 +23,7 @@ x-app: &app
     MUSTER_ENVIRONMENT: dev
     MUSTER_DATABASE_URL: postgresql+asyncpg://muster:muster@postgres:5432/muster
     MUSTER_REDIS_URL: redis://redis:6379/0
+    MUSTER_REQUIRE_WORKER_HEARTBEAT: "true"
     MUSTER_SECRET_KEY: dev-only-change-me
     MUSTER_WEBHOOK_SIGNING_KEY: dev-only-change-me
     MUSTER_EXPORT_SIGNING_KEY: dev-only-change-me
@@ -104,9 +105,11 @@ services:
         condition: service_completed_successfully
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.5.0
     command: ["--config.file=/etc/prometheus/prometheus.yml"]
-    volumes: ["./grafana/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    volumes:
+      - ./grafana/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./grafana/alerts.yml:/etc/prometheus/alerts.yml:ro
     ports: ["${PROMETHEUS_PORT:-9090}:9090"]
     profiles: ["observability"]
 

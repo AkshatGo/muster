@@ -2,6 +2,28 @@
 
 ## Render
 
+Use `render.production.yaml` for a paid, always-on deployment. It runs the worker
+inside the web service, disables sample seeding and uses the passthrough provider.
+At creation, supply `MUSTER_MODEL_UPSTREAM_BASE_URL` (without the /v1 suffix) and
+`MUSTER_MODEL_UPSTREAM_API_KEY`. Check existing services in the dashboard because
+Render only prompts for unsynced variables on initial creation. Verify a model call
+against the upstream usage log before accepting traffic.
+
+To enable failover, configure `MUSTER_MODEL_FALLBACK_BASE_URL` and its own
+`MUSTER_MODEL_FALLBACK_API_KEY`. Only use a destination approved to receive the
+same prompts and supporting the same model names and protocol.
+
+The private Prometheus service scrapes the web service and evaluates the bundled
+rules. Its storage is ephemeral. Configure persistent storage and Alertmanager
+routing separately if you need retention or paging.
+
+Readiness checks write access with a zero-row update and rollback, pings configured
+Redis and checks successful embedded worker iterations. For separate workers, set
+`MUSTER_REQUIRE_WORKER_HEARTBEAT=true` on both processes with a dedicated Redis
+database per deployment. Compose enables this by default.
+
+### Demo stack
+
 `render.yaml` describes the whole stack: a Docker web service, Postgres and Key Value.
 Either use **New → Blueprint** on this repository, or create the three resources by hand
 with the same settings.

@@ -24,7 +24,10 @@ acting without a record.
 
 | `/readyz` says | Cause | Action |
 |---|---|---|
-| `could not connect` / `timeout` | Postgres unreachable | check the database, its security group, and the connection count; see [replica-lag.md](replica-lag.md) if a failover is in progress |
+| `Redis unavailable` | lease backend failed | Check connectivity, credentials and Redis health |
+| `worker unavailable` | worker stopped or a loop missed its deadline | Check the worker logs and Redis heartbeat keys |
+| `database write check failed` | database unavailable, read-only or missing grants | Check database logs and the application role |
+| Logs show `could not connect` / `timeout` | Postgres unreachable | check the database, its security group, and the connection count; see [replica-lag.md](replica-lag.md) if a failover is in progress |
 | `too many connections` | pool exhaustion | reduce `MUSTER_DATABASE_POOL_SIZE` × replicas below the server limit, then restart the API |
 | `permission denied` | the application role lost a grant | re-run `migrations/sql/0002_rls.sql`; verify with `SELECT muster_assert_rls_intact()` |
 | pods not ready, no DB error | a bad rollout | `kubectl rollout undo deploy/muster-api` |
