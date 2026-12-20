@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from muster.cli import app
 from muster.errors import Undecidable
+from muster.leases import LeaseError, Leases, RedisLeases
 from muster.plugs.model import ModelCall, PassthroughProvider
 from muster.plugs.secrets import VaultSecretStore
 from muster.worker.loops import Worker
@@ -123,3 +124,15 @@ def test_cli_eval_errors(tmp_path: Path) -> None:
 def test_demo_cli() -> None:
     result = CliRunner().invoke(app, ["demo", "--json"])
     assert result.exit_code == 0, result.exception
+
+
+async def test_redis_acquisition_failure_is_safe() -> None:
+    from redis.exceptions import RedisError
+
+    cache = AsyncMock()
+    cache.set.side_effect = RedisError("private")
+    with pytest.raises(LeaseError) as caught:
+        async with Leases(RedisLeases(cache)).hold("key"):
+            pytest.fail("entered without coordination")
+    assert caught.value.http_status == 503
+    assert "private" not in str(caught.value.to_dict())

@@ -21,9 +21,15 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from redis.exceptions import RedisError
 
-class LeaseError(RuntimeError):
-    """The lease is held by someone else."""
+from muster.errors import Undecidable
+
+
+class LeaseError(Undecidable, RuntimeError):
+    """Coordination is unavailable or another writer owns the lease."""
+
+    code = "lease_unavailable"
 
 
 class LeaseBackend(Protocol):
@@ -84,7 +90,10 @@ class RedisLeases:
         self.client = client
 
     async def acquire(self, key: str, *, token: str, ttl: float) -> bool:
-        return bool(await self.client.set(key, token, nx=True, px=int(ttl * 1000)))
+        try:
+            return bool(await self.client.set(key, token, nx=True, px=int(ttl * 1000)))
+        except RedisError as exc:
+            raise LeaseError("lease backend unavailable") from exc
 
     async def release(self, key: str, *, token: str) -> None:
         await self.client.eval(self._RELEASE, 1, key, token)
