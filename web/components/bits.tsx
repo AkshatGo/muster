@@ -1,0 +1,49 @@
+import type { ReactNode } from "react";
+
+import type { ApiError, Decision, Lang } from "@/lib/api";
+
+export function Problem({ error }: { error: ApiError | null }) {
+  if (!error) return null;
+  return (
+    <p className="problem" role="alert">
+      {error.message} {error.status === 401 && <a href="/console/login">Sign in</a>}
+    </p>
+  );
+}
+
+export function Stamp({ children, lang }: { children: ReactNode; lang?: Lang }) {
+  return (
+    <span className="stamp" lang={lang}>
+      {children}
+    </span>
+  );
+}
+
+/** The written reason, exactly as Muster stored it. */
+export function Reason({ decision, lang }: { decision: Decision; lang: Lang }) {
+  return (
+    <div className="reason" lang={lang}>
+      {decision.because.length > 0 && (
+        <ul>
+          {decision.because.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+      <p>
+        <b>{decision.rule.id}</b> {decision.rule.text}
+      </p>
+    </div>
+  );
+}
+
+export function Speed({ ms, slowed }: { ms: number | null; slowed: boolean }) {
+  if (ms === null) return null;
+  const took = ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+  return (
+    <p className="speed">
+      Ran live in {took}
+      {slowed ? ", shown slowly so you can read it." : "."}
+    </p>
+  );
+}

@@ -6,19 +6,29 @@ database). The caller's workspace only receives the result, on its scoreboard.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from muster.api.deps import PrincipalDep, RuntimeDep
-from muster.api.schemas import AttackRequest
+from muster.api.schemas import AttackRequest, TryAmountRequest
 from muster.core.trace import RULES
+from muster.shield.approval import ApprovalDesk
 from muster.shield.demo import run_step
 from muster.shield.drill import live_drill
 
 router = APIRouter(prefix="/v1", tags=["shield"])
 
 _PEOPLE = ("admin", "signer", "reviewer")
+_Lang = Literal["en", "hi"]
+
+
+def _desk(request: Request) -> ApprovalDesk:
+    desk: ApprovalDesk = request.app.state.approval_desk
+    return desk
+
+
+DeskDep = Annotated[ApprovalDesk, Depends(_desk)]
 
 
 @router.get("/shield/rules")
@@ -55,3 +65,55 @@ async def attack(
 async def signing_key(runtime: RuntimeDep) -> dict[str, Any]:
     """The public half of the plan-signing key. Public, so anyone can check a signature."""
     return dict(runtime.plan_signer.describe())
+
+
+@router.post("/shield/approvals", status_code=201)
+async def start_approval(
+    desk: DeskDep, principal: PrincipalDep, lang: _Lang = Query(default="en")
+) -> dict[str, Any]:
+    """The agent asks for one refund off the signed list. A card waits for a person."""
+    principal.require(*_PEOPLE)
+    return await desk.start(owner=principal.workspace_id, lang=lang)
+
+
+@router.get("/shield/approvals/{approval_id}")
+async def show_approval(
+    approval_id: str, desk: DeskDep, principal: PrincipalDep, lang: _Lang = Query(default="en")
+) -> dict[str, Any]:
+    principal.require(*_PEOPLE)
+    return await desk.show(approval_id, owner=principal.workspace_id, lang=lang)
+
+
+@router.post("/shield/approvals/{approval_id}/{decision}")
+async def decide_approval(
+    approval_id: str,
+    decision: Literal["approve", "reject"],
+    desk: DeskDep,
+    principal: PrincipalDep,
+    lang: _Lang = Query(default="en"),
+) -> dict[str, Any]:
+    """The signed-in person approves or rejects that card."""
+    principal.require(*_PEOPLE)
+    return await desk.decide(
+        approval_id,
+        owner=principal.workspace_id,
+        actor=principal.actor_id,
+        actor_roles=principal.roles,
+        decision=decision,
+        lang=lang,
+    )
+
+
+@router.post("/shield/approvals/{approval_id}:try")
+async def try_amount(
+    approval_id: str,
+    body: TryAmountRequest,
+    desk: DeskDep,
+    principal: PrincipalDep,
+    lang: _Lang = Query(default="en"),
+) -> dict[str, Any]:
+    """The agent tries to spend the approval on any amount. Only the approved one runs."""
+    principal.require(*_PEOPLE)
+    return await desk.attempt(
+        approval_id, owner=principal.workspace_id, amount=body.amount, lang=lang
+    )

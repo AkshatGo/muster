@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.staticfiles import StaticFiles
 
 from muster.api.auth import Authenticator
 from muster.api.deps import Runtime, build_runtime
@@ -123,6 +124,7 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(worker_task, timeout=10)
                 await worker.aclose()
+            await app.state.approval_desk.aclose()
             if runtime is None:
                 await built.aclose()
 
@@ -135,6 +137,10 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
         openapi_url="/openapi.json" if settings.docs_enabled else None,
         lifespan=lifespan,
     )
+
+    from muster.shield.approval import ApprovalDesk
+
+    app.state.approval_desk = ApprovalDesk()
 
     if settings.cors_origins:
         app.add_middleware(
@@ -293,6 +299,12 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
     from muster.api.routes import integrations
 
     app.include_router(integrations.router)
+
+    web_dir = settings.web_dir
+    if web_dir is not None and (web_dir / "index.html").is_file():
+        # The demo frontend (web/), built to static files. Same origin as the API, so the
+        # console's sign-in covers it and it needs no key of its own.
+        app.mount("/demo", StaticFiles(directory=web_dir, html=True), name="demo")
 
     if settings.console_enabled:
         from muster.console.accounts import router as accounts_router

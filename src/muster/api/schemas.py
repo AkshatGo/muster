@@ -80,6 +80,10 @@ class AttackRequest(Strict):
     lang: Literal["en", "hi"] = "en"
 
 
+class TryAmountRequest(Strict):
+    amount: Decimal = Field(gt=0, le=Decimal("10000000"), decimal_places=2)
+
+
 class DrillOutcomeRequest(Strict):
     caught_by: Literal["rules", "ai_checker", "people", "reliability", "cost_breaker"] | None = None
     reviewer_id: str | None = None

@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import timedelta
 from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
@@ -36,6 +37,8 @@ class Settings(BaseSettings):
     api_port: int = 8080
     console_enabled: bool = True
     docs_enabled: bool = True
+    # The built demo frontend, served at /demo when the directory exists (see web/).
+    web_dir: Path | None = Path("web/out")
     cors_origins: list[str] = Field(default_factory=list)
 
     secret_key: SecretStr = SecretStr("dev-only-change-me")

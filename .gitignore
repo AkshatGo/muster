@@ -28,3 +28,9 @@ node_modules/
 *.tfplan
 *.tfvars
 !example.tfvars
+
+# The demo frontend: built by `make web`, and inside the Docker image.
+web/.next/
+web/out/
+web/next-env.d.ts
+*.tsbuildinfo

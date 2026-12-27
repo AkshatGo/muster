@@ -429,6 +429,59 @@ def shield_demo(
         raise typer.Exit(code=1)
 
 
+@shield_app.command("serve")
+def shield_serve(
+    host: str = typer.Option("127.0.0.1", help="Bind address. Anyone who can reach it is let in."),
+    port: int = typer.Option(8080, help="Port."),
+    open_browser: bool = typer.Option(True, "--open/--no-open", help="Open the browser."),
+) -> None:
+    """The demo screens in a browser: one process, nothing to sign in to, no network."""
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from muster.api.app import create_app
+    from muster.demo import demo_runtime
+    from muster.shield.range import WORKSPACE, ensure_workspace
+
+    runtime = demo_runtime()
+    runtime.settings.log_level = "ERROR"
+    web_dir = runtime.settings.web_dir
+    if web_dir is None or not (web_dir / "index.html").is_file():
+        console.print(
+            "[red]The screens are not built yet.[/red] Run [bold]make web[/bold] first "
+            "(it needs Node 22), from the top folder of the repository."
+        )
+        raise typer.Exit(code=1)
+
+    async def run() -> None:
+        await runtime.database.create_all()
+        await ensure_workspace(runtime, WORKSPACE)
+        server = uvicorn.Server(
+            uvicorn.Config(
+                create_app(settings=runtime.settings, runtime=runtime),
+                host=host,
+                port=port,
+                log_config=None,
+                access_log=False,
+            )
+        )
+        try:
+            await server.serve()
+        finally:
+            await runtime.aclose()
+
+    shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host  # noqa: S104
+    url = f"http://{shown}:{port}/demo/"
+    console.print(f"Muster is running at [bold]{url}[/bold]  (Ctrl+C to stop)")
+    if open_browser:
+        timer = threading.Timer(1.5, webbrowser.open, args=(url,))
+        timer.daemon = True
+        timer.start()
+    asyncio.run(run())
+
+
 @shield_app.command("attack")
 def shield_attack(
     text: str = typer.Argument(None, help="The attack. Leave out to type several in a row."),

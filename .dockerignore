@@ -34,3 +34,8 @@ packages
 muster-export.json
 eval-report.json
 .terraform
+
+# The frontend is built inside the image, from source.
+web/node_modules
+web/.next
+web/out
