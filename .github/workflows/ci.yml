@@ -147,6 +147,8 @@ jobs:
       - run: uv sync --locked --extra dev --extra mcp
       - name: the specification's worked examples still hold
         run: uv run muster demo
+      - name: the hackathon demo steps
+        run: uv run muster shield demo
 
   deploy-manifests:
     name: chart, terraform and image

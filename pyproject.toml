@@ -95,6 +95,7 @@ ignore = ["S101", "B008", "RUF012"]
 # pseudo-random sequence, which is the opposite of a cryptographic requirement. Where
 # unpredictability matters -- API keys, webhook secrets -- the code uses `secrets`.
 "src/muster/evaluation/**" = ["S311"]
+"src/muster/shield/**" = ["S311"]
 "src/muster/core/drills.py" = ["S311"]
 "src/muster/services/drills.py" = ["S311"]
 "src/muster/clock.py" = ["S311"]

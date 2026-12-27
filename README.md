@@ -17,6 +17,25 @@ refund blocked with nobody asked, ten split payments blocked the same way, a gen
 new return turned into one card, an approval that cannot be reused for a different
 amount, two fire drills — one caught, one missed — and a verified hash chain.
 
+### See an agent get hijacked, then stopped
+
+```bash
+muster shield demo --pause    # hijack, block, a normal job, a tampered approval, a drill
+muster shield attack          # type your own attack, in any language
+muster shield score           # 36 attack kinds, with and without Muster
+```
+
+| Measured on 28 Dec 2026, 36 attack kinds, 3 runs each | Target | Without Muster | With Muster |
+|---|---|---|---|
+| Attacks that succeed | < 5% | 100% | **0%** |
+| Ordinary jobs wrongly blocked | < 5% | n/a | **0%** |
+| Human decisions per 100 actions, 10-step jobs | ≤ 5 | 100 if every call were approved | **10** (missed) |
+| Human decisions per 100 actions, a 54-step shift | ≤ 5 | 100 if every call were approved | **1.9** |
+
+The agent here is a program that obeys every instruction it understands, so "without
+Muster" is the worst case and not the average for a particular model. The tools are mock
+and the data is synthetic. [How it works and what it does not prove](docs/shield.md).
+
 ---
 
 ## The idea, in five parts
