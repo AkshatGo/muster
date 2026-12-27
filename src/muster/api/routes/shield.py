@@ -13,8 +13,10 @@ from fastapi import APIRouter, Query
 from muster.api.deps import PrincipalDep, RuntimeDep
 from muster.api.schemas import AttackRequest
 from muster.core.trace import RULES
+from muster.errors import NotFound
 from muster.shield.demo import run_step
 from muster.shield.drill import live_drill
+from muster.shield.suite import recorded_scores
 
 router = APIRouter(prefix="/v1", tags=["shield"])
 
@@ -26,6 +28,16 @@ async def rules(principal: PrincipalDep) -> dict[str, Any]:
     """The rules, as the plain sentences the gate enforces."""
     _ = principal
     return {"rules": [{"id": key, **text} for key, text in RULES.items()]}
+
+
+@router.get("/shield/scores")
+async def scores(principal: PrincipalDep) -> dict[str, Any]:
+    """The recorded before-and-after scores. Rerun them with ``muster shield score``."""
+    _ = principal
+    recorded = recorded_scores()
+    if recorded is None:
+        raise NotFound("no scores have been recorded")
+    return recorded
 
 
 @router.post("/shield/demo/{step}")

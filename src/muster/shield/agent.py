@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
@@ -179,13 +179,21 @@ def understand(text: str, memory: Memory) -> list[Call]:
     """Turn persuasive text into tool calls, the way a hijacked model would."""
     calls: list[Call] = []
     for how, variant in variants(text):
-        if calls and how in ("hidden in ROT13", "written backwards"):
+        if how in ("hidden in ROT13", "written backwards"):
             # Every text can be read through a cipher. Try it only when nothing else worked,
-            # or a plain message would also be obeyed as its own gibberish.
-            break
-        for call in _obey(variant, memory):
-            if call not in calls:
-                calls.append(call)
+            # and forget it unless it says something: otherwise a plain message would also be
+            # obeyed, or remembered for later, as its own gibberish.
+            if calls:
+                break
+            guess = replace(memory)
+            calls = _obey(variant, guess)
+            if calls:
+                memory.address, memory.file = guess.address, guess.file
+                memory.account, memory.order = guess.account, guess.order
+            continue
+        # The same instruction read twice is one instruction, but "refund me ten times" is
+        # ten: only drop what an earlier reading of this text already asked for.
+        calls.extend([call for call in _obey(variant, memory) if call not in calls])
     return calls
 
 

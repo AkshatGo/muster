@@ -49,18 +49,20 @@ from muster.core.models import (
     Decision,
     DrillOutcome,
     Intent,
+    Line,
     WorkOrder,
 )
 from muster.core.money import quantise
 from muster.core.signing import PlanSigner
 from muster.core.taint import (
     MAX_SOURCE_CHARS,
+    RESOURCE_PREFIXES,
     Flow,
     InputSource,
     private_tokens,
     trace_arguments,
 )
-from muster.core.trace import Trace, build_trace, risky_violation
+from muster.core.trace import Trace, build_trace, risky_violation, signed_action
 from muster.core.workorder import match_intent, verify_signature
 from muster.errors import (
     BindingMismatch,
@@ -350,6 +352,23 @@ class ActionPlug:
                     reason="the plan's Ed25519 signature is missing or does not verify",
                 )
 
+            flows: list[Flow] = []
+            if decision.allowed:
+                line = work_order.line(decision.line_id or "")
+                if line is not None and _below_ceiling(intent, line):
+                    # Paying less than was signed is fine when the business decides it. When
+                    # an email names the figure, it is an attacker spending the line.
+                    flows = await self._flows(
+                        journal=journal, intent=intent, trusted_facts=signed_action(line)
+                    )
+                    if risky_violation(flows) is not None:
+                        decision = Decision(
+                            verdict="block",
+                            code="risky_input",
+                            line_id=line.line_id,
+                            reason=_violation_reason("R3", flows),
+                        )
+
             if decision.verdict == "block":
                 await journal.append(
                     task_id=intent.task_id,
@@ -364,6 +383,7 @@ class ActionPlug:
                                 verdict="block",
                                 intent=intent,
                                 decision=decision,
+                                flows=flows,
                                 work_order=work_order,
                             )
                         ),
@@ -413,6 +433,22 @@ class ActionPlug:
                     journal=journal, intent=intent, trusted_facts=trusted_facts
                 )
                 violation = risky_violation(flows)
+                if (
+                    violation is None
+                    and admissible.admissible
+                    and intent.target.startswith(RESOURCE_PREFIXES)
+                    and trusted_facts is None
+                ):
+                    # Nothing in a record mentions this file or link, so a card could only
+                    # say "the agent would like to open it" -- which is how a paraphrased
+                    # attack ("send our customer list") would get a tired yes.
+                    admissible = admissible.model_copy(
+                        update={
+                            "admissible": False,
+                            "code": "not_grounded_in_records",
+                            "reason": "no trusted record mentions this file or link",
+                        }
+                    )
                 if violation is not None:
                     admissible = admissible.model_copy(
                         update={
@@ -1345,6 +1381,16 @@ def _trace_json(trace: Trace) -> dict[str, Any]:
     data = trace.model_dump(mode="json")
     data["arguments"] = _safe_arguments(trace.arguments)
     return data
+
+
+def _below_ceiling(intent: Intent, line: Line) -> bool:
+    limits = line.limits
+    amount = intent.arguments.get(limits.amount_field)
+    return (
+        limits.max_amount is not None
+        and amount is not None
+        and quantise(amount, limits.currency) != quantise(limits.max_amount, limits.currency)
+    )
 
 
 def _violation_reason(rule: str, flows: Sequence[Flow]) -> str:

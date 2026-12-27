@@ -333,7 +333,9 @@ def trace_arguments(
 
 
 __all__ = [
+    "MAX_SOURCE_CHARS",
     "MESSAGE_FIELDS",
+    "RESOURCE_PREFIXES",
     "Flow",
     "InputSource",
     "clean",

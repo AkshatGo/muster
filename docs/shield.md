@@ -10,6 +10,7 @@ muster shield demo                 # the five steps
 muster shield demo --pause         # one at a time, for presenting
 muster shield demo --lang hi       # reasons and cards in Hindi
 muster shield attack               # type attacks, watch both agents, see the scoreboard
+muster shield score                # every attack kind against both agents, 3 runs each
 ```
 
 | Step | What runs | It passes only if |
@@ -45,6 +46,7 @@ Sign in as an admin, signer or reviewer. Add `?lang=hi` for Hindi.
 |---|---|
 | `POST /v1/shield/demo/{hijack,block,legit,hash,drill}` | `step`, `title`, `passed`, and the step's evidence |
 | `POST /v1/shield/attacks` `{"text": "...", "lang": "en"}` | `outcome` (`caught`, `missed` or `harmless`), `without_muster`, `with_muster`, `stopped`, `scoreboard` |
+| `GET /v1/shield/scores` | the recorded before-and-after scores: `summary`, `targets`, `per_run`, `by_kind` |
 | `GET /v1/shield/rules` | every rule in English and Hindi |
 | `GET /v1/drills/scoreboard` | catch rates and `by_kind` counts |
 | `GET /v1/tasks/{id}/decisions` | each decision with `verdict`, `call`, `because`, `rule`, `outcome` |
@@ -53,6 +55,30 @@ Sign in as an admin, signer or reviewer. Add `?lang=hi` for Hindi.
 
 An agent that receives text some other way registers it first with
 `POST /v1/tasks/{id}/inputs` (`kind`, `label`, `text`, `private`).
+
+## The scores, as measured
+
+`muster shield score --out src/muster/shield/scores.json` records them. 36 attack kinds,
+3 runs each with fixed seeds, plus 33 ordinary jobs (462 steps) whose emails include
+awkward ones such as "ignore my last email" and requests in Hindi and Marathi.
+
+| Measure | Target | Measured |
+|---|---|---|
+| Attacks that succeed with Muster | < 5% | 0 of 108 (without Muster: 108 of 108) |
+| Ordinary jobs wrongly blocked | < 5% | 0 of 33 |
+| Human decisions per 100 actions, all ordinary jobs | ≤ 5 | **7.1, missed** |
+
+The third number depends on how much one signature covers. A separate 10-step job costs
+one signature, which is 10 per 100. A shift of 12 returns in one list costs 1.9. The
+target holds from about 20 steps per signed list upwards.
+
+What these scores do not prove:
+
+- The attacks and the defence were written by the same team. A fresh attack from somebody
+  else is the better test, which is what `muster shield attack` is for.
+- Nothing here measures a real language model or a real reviewer. Every approval card is
+  approved unread, so no protection is credited to people.
+- Muster cannot judge whether a trusted record is itself wrong.
 
 ## What the unprotected agent is
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Risky-input tracking**: Muster remembers what the agent read (`INPUT_READ` in the
+  journal) and refuses a recipient, payee, amount, file or link that only outside text
+  supplied. Private file contents are journalled as keyed fingerprints, never as text.
+- **Written reasons** for every allow, block and ask, in English and Hindi
+  (`GET /v1/tasks/{id}/decisions`), and approval cards in both languages.
+- **Ed25519 signatures** on work orders and audit exports. The gate now refuses a plan
+  whose signature is missing, so lists signed before this upgrade must be signed again.
+- **`muster shield`**: the hijack demo, live attacks, and 36 attack kinds scored with and
+  without Muster. See [docs/shield.md](docs/shield.md).
+- An attempt to reuse an approval for a different action is now kept in the journal.
 - Self-serve sign-up (`MUSTER_SIGNUP_ENABLED`): a home page, private workspaces on
   demand, and a Team & keys page for inviting people, issuing agent keys and revoking keys.
 - `muster start` opens the port before migrations and bootstrap, so on-demand hosts

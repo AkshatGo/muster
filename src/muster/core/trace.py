@@ -386,4 +386,5 @@ __all__ = [
     "localise_card",
     "render",
     "risky_violation",
+    "signed_action",
 ]

@@ -429,6 +429,22 @@ def shield_demo(
         raise typer.Exit(code=1)
 
 
+@shield_app.command("score")
+def shield_score(
+    runs: int = typer.Option(3, min=1, max=20, help="Runs per attack kind, each with a new seed."),
+    out: Path = typer.Option(None, help="Write the full results as JSON."),
+) -> None:
+    """Run every attack against both agents and report the scores as measured."""
+    from muster.shield.console import print_scores
+    from muster.shield.suite import run_suite
+
+    report = run_suite(runs=runs)
+    print_scores(console, report)
+    if out:
+        out.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
+        console.print(f"full results written to {out}")
+
+
 @shield_app.command("attack")
 def shield_attack(
     text: str = typer.Argument(None, help="The attack. Leave out to type several in a row."),
