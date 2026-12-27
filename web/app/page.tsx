@@ -26,6 +26,7 @@ function tabFromHash(): Tab {
 export default function Page() {
   const [tab, setTab] = useState<Tab>("hijack");
   const [lang, setLang] = useState<Lang>("en");
+  const [attack, setAttack] = useState("");
 
   useEffect(() => {
     const read = () => setTab(tabFromHash());
@@ -130,10 +131,16 @@ export default function Page() {
           <HashStep lang={lang} />
         </section>
         <section {...panel("drill")}>
-          <DrillStep lang={lang} active={tab === "drill"} />
+          <DrillStep lang={lang} active={tab === "drill"} text={attack} setText={setAttack} />
         </section>
         <section {...panel("scores")}>
-          <ScoresView active={tab === "scores"} />
+          <ScoresView
+            active={tab === "scores"}
+            onTry={(text) => {
+              setAttack(text);
+              go("drill");
+            }}
+          />
         </section>
       </main>
 

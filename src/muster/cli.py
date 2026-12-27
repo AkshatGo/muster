@@ -445,13 +445,13 @@ def shield_serve(
     from muster.demo import demo_runtime
     from muster.shield.range import WORKSPACE, ensure_workspace
 
+    configure(level="ERROR", json_output=False, force=True)
     runtime = demo_runtime()
-    runtime.settings.log_level = "ERROR"
     web_dir = runtime.settings.web_dir
     if web_dir is None or not (web_dir / "index.html").is_file():
         console.print(
-            "[red]The screens are not built yet.[/red] Run [bold]make web[/bold] first "
-            "(it needs Node 22), from the top folder of the repository."
+            "[red]The screens are not built yet.[/red] From the top folder of the "
+            "repository, with Node 22:\n  cd web\n  npm ci\n  npm run build\n  cd .."
         )
         raise typer.Exit(code=1)
 

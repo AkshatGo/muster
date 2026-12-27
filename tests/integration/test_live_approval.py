@@ -60,6 +60,7 @@ async def test_only_the_approved_amount_runs_and_only_once(client: AsyncClient) 
     assert first["attempt"]["paid_now"] is True
     again = await _try(client, opened["id"], "45")
     assert again["attempt"]["paid_now"] is False
+    assert again["decision"] == "approve"
     assert again["payments"] == [{"target": "order:1009", "amount": "45.00"}]
 
 

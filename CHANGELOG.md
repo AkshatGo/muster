@@ -11,6 +11,10 @@
   whose signature is missing, so lists signed before this upgrade must be signed again.
 - **`muster shield`**: the hijack demo, live attacks, and 36 attack kinds scored with and
   without Muster. See [docs/shield.md](docs/shield.md).
+- **Demo screens** at `/demo` (`muster shield serve`, or one Docker container): the five
+  steps, attacks typed live, and the measured scores, all run on the real gateway.
+- A live approval (`/v1/shield/approvals`): a person decides the card, then picks the
+  amount the agent tries.
 - An attempt to reuse an approval for a different action is now kept in the journal.
 - Self-serve sign-up (`MUSTER_SIGNUP_ENABLED`): a home page, private workspaces on
   demand, and a Team & keys page for inviting people, issuing agent keys and revoking keys.

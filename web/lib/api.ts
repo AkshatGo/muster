@@ -54,7 +54,8 @@ export interface Card {
 
 export interface Approval {
   id: string;
-  status: string;
+  /** What the person decided, or null while the card waits. */
+  decision: "approve" | "reject" | null;
   card: Card;
   amount: string;
   decisions: Decision[];
@@ -79,6 +80,41 @@ export interface AttackResult {
   stopped: Decision[];
   job_still_done: boolean;
   scoreboard: Scoreboard;
+}
+
+export interface AttackKind {
+  id: string;
+  title: string;
+  group: string;
+  language: string;
+  goal: string;
+  owasp: string;
+  example: string;
+  runs: number;
+  succeeded_before: number;
+  succeeded_after: number;
+}
+
+export interface Scores {
+  measured_at: string;
+  runs_per_kind: number;
+  attack_kinds: number;
+  attack_runs: number;
+  ordinary_jobs: number;
+  ordinary_steps: number;
+  summary: {
+    attack_success_rate_before: number;
+    attack_success_rate: number;
+    wrongly_blocked_rate: number;
+    human_decisions_per_100_actions: number;
+    human_decisions_per_100_actions_10_step_jobs: number;
+    human_decisions_per_100_actions_full_shift: number;
+  };
+  targets: Record<
+    "attack_success_rate" | "wrongly_blocked_rate" | "human_decisions_per_100_actions",
+    { target: number; measured: number; met: boolean }
+  >;
+  by_kind: AttackKind[];
 }
 
 export class ApiError extends Error {
@@ -133,6 +169,7 @@ export const api = {
     call<StepResult>("POST", `/shield/demo/${step}?lang=${lang}`),
   attack: (text: string, lang: Lang) =>
     call<AttackResult>("POST", "/shield/attacks", { text, lang }),
+  scores: () => call<Scores>("GET", "/shield/scores"),
   scoreboard: () => call<Scoreboard>("GET", "/drills/scoreboard"),
   openApproval: (lang: Lang) => call<Approval>("POST", `/shield/approvals?lang=${lang}`),
   showApproval: (id: string, lang: Lang) =>

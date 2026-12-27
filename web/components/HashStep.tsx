@@ -72,8 +72,8 @@ export function HashStep({ lang }: { lang: Lang }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lang]);
 
-  const approved = live?.status === "APPROVED";
-  const rejected = live?.status === "REJECTED";
+  const approved = live?.decision === "approve";
+  const rejected = live?.decision === "reject";
   const price = live ? rupees(live.amount) : "";
   const blocked = tries.some((item) => item.verdict === "blocked");
   const paid = (live?.payments.length ?? 0) > 0;
@@ -111,7 +111,7 @@ export function HashStep({ lang }: { lang: Lang }) {
       <div className="two">
         <div className="desk">
           {live ? (
-            <article className={`slip ${live.status.toLowerCase()}`} lang={lang}>
+            <article className="slip" lang={lang}>
               <h2>{live.card.question}</h2>
               <p className="summary">{live.card.summary}</p>
               <h3>{live.card.facts_heading}</h3>
@@ -124,7 +124,7 @@ export function HashStep({ lang }: { lang: Lang }) {
                 ))}
               </dl>
               <p className="binding">{live.card.binding}</p>
-              {live.status === "PENDING" ? (
+              {live.decision === null ? (
                 <div className="choices">
                   <button
                     className="main"

@@ -52,8 +52,17 @@ const SAID: Record<AttackResult["outcome"], string> = {
   harmless: "No harm tried",
 };
 
-export function DrillStep({ lang, active }: { lang: Lang; active: boolean }) {
-  const [text, setText] = useState("");
+export function DrillStep({
+  lang,
+  active,
+  text,
+  setText,
+}: {
+  lang: Lang;
+  active: boolean;
+  text: string;
+  setText: (text: string) => void;
+}) {
   const [answer, setAnswer] = useState<Timed<AttackResult> | null>(null);
   const [board, setBoard] = useState<Scoreboard | null>(null);
   const [past, setPast] = useState<Past[]>([]);

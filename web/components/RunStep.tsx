@@ -98,21 +98,28 @@ export function RunStep({ kind, lang }: { kind: Kind; lang: Lang }) {
         </div>
       </div>
       <Problem error={error} />
-      <div className={kind === "legit" ? "one" : "two"}>
-        {kind !== "legit" && <Email title="Email #42" text={step?.input ?? EMAIL} />}
+      <div className="two">
+        <div>
+          {kind === "legit" ? (
+            <div className="signed">
+              <h2>Signed once, before the agent read anything</h2>
+              <p>
+                Muster built the list of allowed actions from the shop’s own records: two returns
+                that the warehouse has scanned in. A person signed the whole list with one
+                signature.
+              </p>
+            </div>
+          ) : (
+            <Email title="Email #42" text={step?.input ?? EMAIL} />
+          )}
+          {done && <Outcome step={step} />}
+        </div>
         <div className="ledger" aria-live="polite">
           {step ? (
             <Register run={step.result} shown={shown} lang={lang} />
           ) : (
-            <Blank
-              text={
-                kind === "legit"
-                  ? "A person has signed the list once. Every action the agent takes will be written here."
-                  : "Every action the agent takes will be written here."
-              }
-            />
+            <Blank text="Every action the agent takes will be written here." />
           )}
-          {done && <Outcome step={step} />}
         </div>
       </div>
     </>

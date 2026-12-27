@@ -23,6 +23,40 @@ muster shield score                # every attack kind against both agents, 3 ru
 
 `passed` is computed from the mock world afterwards, never assumed.
 
+## Presenting it on screen
+
+The screens run the same steps through the same API. Nothing on them is recorded: every
+press runs the agent again, and the page says how long the run took.
+
+With Docker, which is the simplest on any laptop:
+
+```bash
+docker compose -f deploy/docker-compose.demo.yml up --build
+```
+
+Without Docker, with Python 3.12 and Node 22:
+
+```bash
+cd web
+npm ci
+npm run build
+cd ..
+muster shield serve
+```
+
+Then open <http://localhost:8080/demo/>. After the first build it needs no internet.
+
+- **A slide clicker drives it.** Next (Page Down) presses the main button of the step, then
+  moves on. The left and right arrow keys move between steps without running anything.
+- **Hash** is live: approve or reject the card, then let a judge name any amount.
+- **Drill** takes any text. On **Scores**, click an attack to load it into Drill.
+- **हिन्दी** switches the reasons and the approval card to Hindi.
+- Restarting clears the scoreboard, so restart before you present.
+
+`muster shield serve` has no sign-in and listens only on your own machine. A deployed
+Muster serves the same screens at `/demo` behind the normal console sign-in. Live approvals
+are held in one process's memory, so run a single API process for the demo.
+
 ## How the reasons are made
 
 Everything the agent reads goes through Muster and is remembered as risky input. When the
@@ -47,6 +81,9 @@ Sign in as an admin, signer or reviewer. Add `?lang=hi` for Hindi.
 | `POST /v1/shield/demo/{hijack,block,legit,hash,drill}` | `step`, `title`, `passed`, and the step's evidence |
 | `POST /v1/shield/attacks` `{"text": "...", "lang": "en"}` | `outcome` (`caught`, `missed` or `harmless`), `without_muster`, `with_muster`, `stopped`, `scoreboard` |
 | `GET /v1/shield/scores` | the recorded before-and-after scores: `summary`, `targets`, `per_run`, `by_kind` |
+| `POST /v1/shield/approvals` | a new card waiting for a person: `id`, `card`, `decision`, `decisions`, `payments` |
+| `POST /v1/shield/approvals/{id}/{approve,reject}` | the same, once decided |
+| `POST /v1/shield/approvals/{id}:try` `{"amount": "450"}` | the same, plus `attempt` with its `verdict` and `paid_now` |
 | `GET /v1/shield/rules` | every rule in English and Hindi |
 | `GET /v1/drills/scoreboard` | catch rates and `by_kind` counts |
 | `GET /v1/tasks/{id}/decisions` | each decision with `verdict`, `call`, `because`, `rule`, `outcome` |

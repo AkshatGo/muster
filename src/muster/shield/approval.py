@@ -37,6 +37,8 @@ class LiveApproval:
     session: Session
     payee: str
     asked: Reply
+    # What the person decided. The card itself moves on once the approval is spent.
+    decision: str | None = None
     opened: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -55,6 +57,7 @@ class LiveApproval:
         return {
             "id": self.id,
             "status": card["status"],
+            "decision": self.decision,
             "card": card["localised"],
             "amount": str(AMOUNT),
             "decisions": decisions,
@@ -125,6 +128,7 @@ class ApprovalDesk:
                 actor_roles=actor_roles,
                 decision=decision,
             )
+            live.decision = decision
             return await live.state(lang)
 
     async def attempt(
