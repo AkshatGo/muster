@@ -13,12 +13,18 @@ from typing import Any
 from muster.clock import SYSTEM_CLOCK, Clock
 from muster.core.canonical import stable_id
 from muster.core.models import Intent, WorkOrder, WorkOrderStatus
-from muster.errors import WorkOrderState
+from muster.core.trace import render
+from muster.errors import Forbidden, MusterError, WorkOrderState
 from muster.journal.db import Database
-from muster.journal.repo import TaskRepo, WorkOrderRepo
+from muster.journal.repo import JournalRepo, TaskRepo, WorkOrderRepo
+from muster.logging import get_logger
 from muster.plugs.action import ActionPlug, ExecutionResult
 from muster.plugs.model import ModelCall, ModelPlug, PlugResult
 from muster.plugs.recovery import Recovery, RecoveryReport
+from muster.plugs.tools import Reading
+from muster.services.workorders import WorkOrderService
+
+logger = get_logger(__name__)
 
 
 class AgentService:
@@ -30,7 +36,9 @@ class AgentService:
         model_plug: ModelPlug,
         recovery: Recovery,
         clock: Clock = SYSTEM_CLOCK,
+        work_orders: WorkOrderService | None = None,
     ) -> None:
+        self.work_orders = work_orders
         self.database = database
         self.action_plug = action_plug
         self.model_plug = model_plug
@@ -89,6 +97,18 @@ class AgentService:
         async with self.database.read_session(workspace_id) as session:
             task = await TaskRepo(session, workspace_id).ensure(task_id)
             resolved_work_order = work_order_id or task.work_order_id
+            off_list = resolved_work_order is not None and not await WorkOrderRepo(
+                session, workspace_id
+            ).covers(resolved_work_order, tool=tool, target=target)
+
+        trusted: dict[str, Any] | None = None
+        if off_list and resolved_work_order is not None:
+            trusted = await self._trusted_facts(
+                workspace_id=workspace_id,
+                work_order_id=resolved_work_order,
+                tool=tool,
+                target=target,
+            )
 
         intent = Intent(
             intent_id=intent_id or stable_id("IN", workspace_id, task_id, tool, target, arguments),
@@ -104,10 +124,71 @@ class AgentService:
         return await self.action_plug.execute(
             intent,
             actor_id=actor_id,
-            record_facts=record_facts,
+            record_facts=record_facts if record_facts else trusted,
             quoted_text=quoted_text,
             source_key=source_key,
+            trusted_facts=trusted,
         )
+
+    async def _trusted_facts(
+        self, *, workspace_id: str, work_order_id: str, tool: str, target: str
+    ) -> dict[str, Any] | None:
+        """The system of record's own view, or nothing when it cannot be read."""
+        if self.work_orders is None:
+            return None
+        try:
+            return await self.work_orders.trusted_facts(
+                workspace_id=workspace_id, work_order_id=work_order_id, tool=tool, target=target
+            )
+        except MusterError as exc:
+            # No facts means less is allowed, never more.
+            logger.warning("record lookup failed", code=exc.code, target=target)
+            return None
+
+    async def read_input(self, *, workspace_id: str, task_id: str, tool: str, target: str) -> str:
+        """Read the agent's incoming work through Muster, and remember it as risky."""
+        adapter = self.action_plug.registry.get(tool)
+        if not adapter.intake:
+            raise Forbidden(f"{tool} is not an intake tool; call it through a signed line")
+        result = await adapter.call(
+            arguments={"target": target},
+            idempotency_key=stable_id("RD", workspace_id, task_id, tool, target),
+            timeout=self.action_plug.tool_timeout,
+        )
+        if result.reading is None:
+            return ""
+        await self.register_input(
+            workspace_id=workspace_id, task_id=task_id, reading=result.reading
+        )
+        return result.reading.text
+
+    async def register_input(self, *, workspace_id: str, task_id: str, reading: Reading) -> str:
+        """Record outside text the agent received some other way."""
+        async with self.database.session(workspace_id) as session:
+            return await self.action_plug.record_input(
+                JournalRepo(session, workspace_id), task_id=task_id, reading=reading
+            )
+
+    async def decisions(
+        self, *, workspace_id: str, task_id: str, lang: str = "en"
+    ) -> list[dict[str, Any]]:
+        """Every decision on a task with its written reason, oldest first.
+
+        For people. The agent is told less, because a full reason is also a hint.
+        """
+        async with self.database.read_session(workspace_id) as session:
+            entries = await JournalRepo(session, workspace_id).entries(task_id)
+        return [
+            {
+                "seq": entry.seq,
+                "at": entry.created_at.isoformat() if entry.created_at else None,
+                "intent_id": entry.intent_id,
+                "code": entry.payload["trace"].get("code"),
+                **render(entry.payload["trace"], lang=lang),
+            }
+            for entry in entries
+            if isinstance((entry.payload or {}).get("trace"), dict)
+        ]
 
     async def complete(
         self,
@@ -164,10 +245,20 @@ def tool_schemas(work_order: WorkOrder) -> list[dict[str, Any]]:
     actions that would be refused.
     """
     by_tool: dict[str, list[str]] = {}
-    amount_fields: dict[str, str] = {}
+    fields: dict[str, dict[str, dict[str, Any]]] = {}
     for line in work_order.open_lines:
         by_tool.setdefault(line.tool, []).append(line.target)
-        amount_fields[line.tool] = line.limits.amount_field
+        known = fields.setdefault(line.tool, {})
+        for name in (*line.limits.equals, *line.limits.one_of):
+            known[name] = {
+                "type": "string",
+                "description": "must equal the trusted record's value; free text is refused",
+            }
+        if line.limits.max_amount is not None:
+            known[line.limits.amount_field] = {
+                "type": "string",
+                "description": "exact decimal amount, within the line's limit",
+            }
     schemas: list[dict[str, Any]] = []
     for tool, targets in sorted(by_tool.items()):
         properties: dict[str, Any] = {
@@ -176,14 +267,7 @@ def tool_schemas(work_order: WorkOrder) -> list[dict[str, Any]]:
                 "enum": sorted(set(targets)),
                 "description": "the record this action applies to",
             },
-            amount_fields.get(tool, "amount"): {
-                "type": "string",
-                "description": "exact decimal amount, within the line's limit",
-            },
-            "payee": {
-                "type": "string",
-                "description": "must equal the record's payment method; free text is refused",
-            },
+            **fields[tool],
         }
         schemas.append(
             {

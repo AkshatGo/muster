@@ -265,6 +265,7 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
         drills,
         mcp,
         model,
+        shield,
         steering,
         tasks,
         webhooks,
@@ -283,6 +284,7 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
     app.include_router(drills.router)
     app.include_router(metrics_routes.router)
     app.include_router(tasks.router)
+    app.include_router(shield.router)
     app.include_router(audit.router)
     app.include_router(steering.router)
     app.include_router(webhooks.router)

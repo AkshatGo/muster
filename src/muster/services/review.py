@@ -26,6 +26,7 @@ from muster.core.models import (
     DrillOutcome,
     Role,
 )
+from muster.core.trace import localise_card
 from muster.errors import Conflict, Forbidden, NotFound, SeparationOfDuties
 from muster.journal.chain import EntryType
 from muster.journal.convert import row_to_amendment
@@ -69,6 +70,7 @@ class ReviewService:
         reviewer_id: str | None = None,
         status: str = "PENDING",
         limit: int = 50,
+        lang: str = "en",
     ) -> list[dict[str, Any]]:
         """The cards a reviewer should see, newest first, with the cap applied."""
         now = self.clock.now()
@@ -86,6 +88,8 @@ class ReviewService:
             else:
                 seen = 0
         visible = [_card_json(row, now=now) for row in rows]
+        for card in visible:
+            card["localised"] = localise_card(card, lang=lang)
         if cap and seen >= cap:
             # The cap is a protection, not a hiding place: say plainly that it applied.
             return [
@@ -99,13 +103,16 @@ class ReviewService:
             ]
         return visible
 
-    async def get(self, *, workspace_id: str, amendment_id: str) -> dict[str, Any]:
+    async def get(
+        self, *, workspace_id: str, amendment_id: str, lang: str = "en"
+    ) -> dict[str, Any]:
         async with self.database.read_session(workspace_id) as session:
             row = await AmendmentRepo(session, workspace_id).get(amendment_id)
         card = _card_json(row, now=self.clock.now())
         # Advice for the reviewer, computed from what the card already shows. It is the
         # same for a drill as for real work, so it tells nobody which is which.
         card["checker"] = assess_card(card, mode=self.checker_mode)
+        card["localised"] = localise_card(card, lang=lang)
         return card
 
     async def decide(

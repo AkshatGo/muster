@@ -70,3 +70,12 @@ def micro(value: Any) -> Decimal:
     disappear, and the spend-without-progress breaker would never see any spend at all.
     """
     return to_decimal(value).quantize(MICRO, rounding=ROUND_HALF_UP)
+
+
+SYMBOLS = {"USD": "$", "INR": "₹", "EUR": "€", "GBP": "£", "JPY": "¥"}
+
+
+def format_money(value: Any, currency: str = DEFAULT_CURRENCY) -> str:
+    """An amount as a person reads it, with the currency's own symbol."""
+    code = currency.upper()
+    return f"{SYMBOLS.get(code, code + ' ')}{quantise(value, code)}"

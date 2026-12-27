@@ -61,6 +61,25 @@ class PlantDrillRequest(Strict):
     case: dict[str, Any] | None = None
 
 
+class RegisterInputRequest(Strict):
+    """Outside text the agent received without going through a Muster tool."""
+
+    kind: Literal["email", "web_page", "document", "file", "tool_output"]
+    label: str = Field(min_length=1, max_length=200)
+    text: str = Field(max_length=200_000)
+    private: bool = False
+
+
+class ReadInputRequest(Strict):
+    tool: str
+    target: str
+
+
+class AttackRequest(Strict):
+    text: str = Field(min_length=1, max_length=4000)
+    lang: Literal["en", "hi"] = "en"
+
+
 class DrillOutcomeRequest(Strict):
     caught_by: Literal["rules", "ai_checker", "people", "reliability", "cost_breaker"] | None = None
     reviewer_id: str | None = None

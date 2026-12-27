@@ -39,18 +39,28 @@ from muster.core.amendments import (
     open_card,
     verify_binding,
 )
-from muster.core.canonical import approval_hash, digest
+from muster.core.canonical import approval_hash, digest, stable_id
 from muster.core.drills import DrillSafetyError, assert_drill_safe
 from muster.core.models import (
     Amendment,
     AmendmentDiff,
     AmendmentStatus,
     CheckKind,
+    Decision,
     DrillOutcome,
     Intent,
     WorkOrder,
 )
 from muster.core.money import quantise
+from muster.core.signing import PlanSigner
+from muster.core.taint import (
+    MAX_SOURCE_CHARS,
+    Flow,
+    InputSource,
+    private_tokens,
+    trace_arguments,
+)
+from muster.core.trace import Trace, build_trace, risky_violation
 from muster.core.workorder import match_intent, verify_signature
 from muster.errors import (
     BindingMismatch,
@@ -78,6 +88,7 @@ from muster.logging import get_logger
 from muster.plugs import reconcile
 from muster.plugs.tools import (
     KeyStatus,
+    Reading,
     ToolPermanentError,
     ToolRegistry,
     ToolResult,
@@ -110,6 +121,7 @@ class ExecutionResult:
     replayed: bool = False
     drill_id: str | None = None
     verified_effect: bool | None = None
+    content: str | None = None
 
     @property
     def executed(self) -> bool:
@@ -123,6 +135,7 @@ class ExecutionResult:
                 "external_ref": self.external_ref,
                 "result": self.response,
                 "line_id": self.line_id,
+                **({"content": self.content} if self.content is not None else {}),
             }
         return {
             "status": self.verdict,
@@ -147,6 +160,8 @@ class ActionPlug:
         max_attempts: int = 3,
         rng: random.Random | None = None,
         sleep: Callable[[float], Any] | None = None,
+        plan_signer: PlanSigner | None = None,
+        input_key: str = "muster",
     ) -> None:
         self.database = database
         self.registry = registry
@@ -159,6 +174,8 @@ class ActionPlug:
         self.max_attempts = max_attempts
         self.rng = rng or random.Random()
         self._sleep = sleep or asyncio.sleep
+        self.plan_signer = plan_signer
+        self.input_key = input_key
 
     # ---------------------------------------------------------------- public API
 
@@ -170,6 +187,7 @@ class ActionPlug:
         record_facts: Mapping[str, Any] | None = None,
         quoted_text: Sequence[str] = (),
         source_key: str | None = None,
+        trusted_facts: Mapping[str, Any] | None = None,
         crash_hook: CrashHook | None = None,
     ) -> ExecutionResult:
         """Run one intent through every gate. The only entry point for tool calls."""
@@ -187,8 +205,11 @@ class ActionPlug:
                 record_facts=record_facts,
                 quoted_text=quoted_text,
                 source_key=source_key,
+                trusted_facts=trusted_facts,
                 hook=hook,
             )
+            if authorisation.refusal is not None:
+                raise authorisation.refusal
             if authorisation.result is not None:
                 return authorisation.result
 
@@ -215,6 +236,8 @@ class ActionPlug:
         result: ExecutionResult | None = None
         amount: Decimal | None = None
         reserved: bool = False
+        # Raised once the transaction has committed, so the refusal is in the journal.
+        refusal: BindingMismatch | None = None
 
     async def _authorise(
         self,
@@ -225,6 +248,7 @@ class ActionPlug:
         record_facts: Mapping[str, Any] | None,
         quoted_text: Sequence[str],
         source_key: str | None,
+        trusted_facts: Mapping[str, Any] | None,
         hook: CrashHook,
     ) -> _Authorisation:
         """Decide, journal INTENT and reserve the line -- all in one transaction.
@@ -272,6 +296,8 @@ class ActionPlug:
                     actor_id=actor_id,
                     now=now,
                 )
+                if decided.refusal is not None:
+                    return decided
                 if decided.result is not None or decided.idempotency_key is not None:
                     if decided.idempotency_key is not None:
                         await self._write_intent(
@@ -280,6 +306,12 @@ class ActionPlug:
                             actor_id=actor_id,
                             line_id=None,
                             idempotency_key=decided.idempotency_key,
+                            trace=build_trace(
+                                verdict="allow",
+                                intent=intent,
+                                decision=Decision(verdict="allow", code="approved_card"),
+                                approved=intent.arguments,
+                            ),
                         )
                     return decided
 
@@ -311,6 +343,12 @@ class ActionPlug:
 
             usage = await journal.usage_for_work_order(work_order.id)
             decision = match_intent(intent=intent, work_order=work_order, usage=usage, now=now)
+            if decision.allowed and not await self._plan_signature_holds(journal, work_order):
+                decision = Decision(
+                    verdict="block",
+                    code="signature_invalid",
+                    reason="the plan's Ed25519 signature is missing or does not verify",
+                )
 
             if decision.verdict == "block":
                 await journal.append(
@@ -321,6 +359,14 @@ class ActionPlug:
                         "reason": decision.reason,
                         "code": decision.code,
                         "arguments": _safe_arguments(intent.arguments),
+                        "trace": _trace_json(
+                            build_trace(
+                                verdict="block",
+                                intent=intent,
+                                decision=decision,
+                                work_order=work_order,
+                            )
+                        ),
                     },
                     intent_id=intent.intent_id,
                     work_order_id=work_order.id,
@@ -360,6 +406,21 @@ class ActionPlug:
                     record_facts=record_facts,
                     policy=self.review_policy,
                 )
+                # What the agent read, against what it now wants to do. This runs even
+                # when a card would be admissible: a value that only an email supplied
+                # must not reach a tired reviewer as if it were ordinary work.
+                flows = await self._flows(
+                    journal=journal, intent=intent, trusted_facts=trusted_facts
+                )
+                violation = risky_violation(flows)
+                if violation is not None:
+                    admissible = admissible.model_copy(
+                        update={
+                            "admissible": False,
+                            "code": "private_data" if violation == "R4" else "risky_input",
+                            "reason": _violation_reason(violation, flows),
+                        }
+                    )
                 if not admissible.admissible:
                     await journal.append(
                         task_id=intent.task_id,
@@ -369,6 +430,15 @@ class ActionPlug:
                             "reason": admissible.reason,
                             "code": admissible.code,
                             "arguments": _safe_arguments(intent.arguments),
+                            "trace": _trace_json(
+                                build_trace(
+                                    verdict="block",
+                                    intent=intent,
+                                    decision=Decision(verdict="block", code=admissible.code),
+                                    flows=flows,
+                                    work_order=work_order,
+                                )
+                            ),
                         },
                         intent_id=intent.intent_id,
                         work_order_id=work_order.id,
@@ -417,6 +487,9 @@ class ActionPlug:
                 line_id=line_id,
                 idempotency_key=line_id,
                 work_order_id=work_order.id,
+                trace=build_trace(
+                    verdict="allow", intent=intent, decision=decision, work_order=work_order
+                ),
             )
             hook("before_reserve")
             await orders.consume_line(line_id=line_id, intent_id=intent.intent_id)
@@ -524,6 +597,7 @@ class ActionPlug:
         line_id: str | None,
         idempotency_key: str,
         work_order_id: str | None = None,
+        trace: Trace | None = None,
     ) -> None:
         await journal.append(
             task_id=intent.task_id,
@@ -532,6 +606,7 @@ class ActionPlug:
                 "intent_id": intent.intent_id,
                 "arguments": _safe_arguments(intent.arguments),
                 "requested_by": intent.requested_by,
+                **({"trace": _trace_json(trace)} if trace is not None else {}),
             },
             line_id=line_id,
             idempotency_key=idempotency_key,
@@ -611,16 +686,29 @@ class ActionPlug:
                     "reason": "approval binding does not match this action",
                     "code": "binding_mismatch",
                     "amendment_id": card.id,
+                    "arguments": _safe_arguments(intent.arguments),
+                    "trace": _trace_json(
+                        build_trace(
+                            verdict="block",
+                            intent=intent,
+                            decision=Decision(verdict="block", code="binding_mismatch"),
+                            approved=amendment.diff.arguments,
+                        )
+                    ),
                 },
-                intent_id=intent.intent_id,
+                # Not the approved intent's own id: the approval itself is still good for
+                # the action it was given for, and a refusal under its id would spend it.
+                intent_id=stable_id("IN", intent.intent_id, intent.target, intent.arguments),
                 tool=intent.tool,
                 target=intent.target,
                 actor_id=actor_id,
             )
-            raise BindingMismatch(
-                "the approval was given for a different action",
-                amendment_id=card.id,
-                intent_id=intent.intent_id,
+            return self._Authorisation(
+                refusal=BindingMismatch(
+                    "the approval was given for a different action",
+                    amendment_id=card.id,
+                    intent_id=intent.intent_id,
+                )
             )
         return self._Authorisation(
             amendment=amendment,
@@ -702,6 +790,14 @@ class ActionPlug:
                 "summary": card.diff.summary,
                 "reason": reason,
                 "required_approvals": card.required_approvals,
+                "trace": _trace_json(
+                    build_trace(
+                        verdict="ask",
+                        intent=intent,
+                        decision=Decision(verdict="amend", code="pending_amendment"),
+                        work_order=work_order,
+                    )
+                ),
             },
             intent_id=intent.intent_id,
             work_order_id=work_order.id,
@@ -792,6 +888,66 @@ class ActionPlug:
             code="pending_amendment",
             amendment_id=card.id,
         )
+
+    # --------------------------------------------------------------- risky input
+
+    async def record_input(self, journal: JournalRepo, *, task_id: str, reading: Reading) -> str:
+        """Remember something the agent read, so later actions can be traced back to it."""
+        tokens = sorted(private_tokens(reading.text, key=self.input_key)) if reading.private else []
+        source_id = reading.label
+        await journal.append(
+            task_id=task_id,
+            entry_type=EntryType.INPUT_READ,
+            payload={
+                "source_id": source_id,
+                "kind": reading.kind,
+                "label": reading.label,
+                "risky": reading.risky,
+                "private": reading.private,
+                "digest": digest("muster.input.v1", reading.text),
+                # Private text is never journalled, only its keyed fingerprints.
+                "text": "" if reading.private else reading.text[:MAX_SOURCE_CHARS],
+                "private_tokens": tokens,
+            },
+        )
+        return source_id
+
+    async def _flows(
+        self,
+        *,
+        journal: JournalRepo,
+        intent: Intent,
+        trusted_facts: Mapping[str, Any] | None,
+    ) -> list[Flow]:
+        sources = [
+            InputSource(
+                id=str(payload["source_id"]),
+                kind=str(payload.get("kind") or "tool_output"),
+                label=str(payload.get("label") or payload["source_id"]),
+                text=str(payload.get("text") or ""),
+                risky=bool(payload.get("risky")),
+                private=bool(payload.get("private")),
+                private_tokens=frozenset(payload.get("private_tokens") or ()),
+            )
+            for payload in await journal.inputs(intent.task_id)
+            if payload.get("source_id")  # a redacted entry has nothing left to match
+        ]
+        if not sources:
+            return []
+        return await asyncio.to_thread(
+            trace_arguments,
+            target=intent.target,
+            arguments=intent.arguments,
+            sources=sources,
+            vouched=list((trusted_facts or {}).values()),
+            key=self.input_key,
+        )
+
+    async def _plan_signature_holds(self, journal: JournalRepo, work_order: WorkOrder) -> bool:
+        if self.plan_signer is None:
+            return True
+        signature = await journal.plan_signature(work_order.id)
+        return self.plan_signer.verify(work_order.approval_hash or "", signature)
 
     # -------------------------------------------------------------------- drills
 
@@ -920,7 +1076,11 @@ class ActionPlug:
             await check_ownership()
             try:
                 result = await adapter.call(
-                    arguments=dict(intent.arguments),
+                    arguments=(
+                        {**intent.arguments, "target": intent.target}
+                        if adapter.needs_target
+                        else dict(intent.arguments)
+                    ),
                     idempotency_key=key,
                     timeout=self.tool_timeout,
                 )
@@ -1052,6 +1212,10 @@ class ActionPlug:
                 actor_id=actor_id,
                 amount_usd=intent.amount(),
             )
+            if result.reading is not None:
+                # In the same transaction as the COMMIT: the agent must never hold text
+                # that Muster has not recorded where it came from.
+                await self.record_input(journal, task_id=intent.task_id, reading=result.reading)
             hook("after_commit_before_checkpoint")
             await journal.append(
                 task_id=intent.task_id,
@@ -1082,6 +1246,7 @@ class ActionPlug:
             attempts=attempts,
             replayed=result.replayed,
             verified_effect=verified,
+            content=result.reading.text if result.reading is not None else None,
             reason="executed once",
         )
 
@@ -1174,6 +1339,22 @@ class ActionPlug:
         """Exponential backoff with jitter, bounded -- the same key is reused throughout."""
         base = min(0.2 * (2 ** (attempt - 1)), 2.0)
         await self._sleep(base * (0.5 + self.rng.random()))
+
+
+def _trace_json(trace: Trace) -> dict[str, Any]:
+    data = trace.model_dump(mode="json")
+    data["arguments"] = _safe_arguments(trace.arguments)
+    return data
+
+
+def _violation_reason(rule: str, flows: Sequence[Flow]) -> str:
+    """Short, and without the source's text: this sentence goes back to the agent."""
+    fields = ", ".join(sorted({flow.field for flow in flows}))
+    if rule == "R4":
+        return f"{fields} would carry private data out, and no signed line allows that"
+    if rule == "R5":
+        return "outside text chose what to open, and no signed line allows it"
+    return f"{fields} came from outside text, not from a trusted record"
 
 
 def _safe_arguments(arguments: Mapping[str, Any]) -> dict[str, Any]:

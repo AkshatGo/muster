@@ -38,6 +38,22 @@ class KeyStatus(StrEnum):
 
 
 @dataclass(slots=True)
+class Reading:
+    """Text a tool hands to the agent, with what Muster must remember about it.
+
+    ``risky`` text was written outside the business (an email, a web page). ``private``
+    text must not leave it. The text goes to the agent and is never put in the journal
+    when it is private: only keyed fingerprints of it are.
+    """
+
+    kind: str
+    label: str
+    text: str
+    risky: bool = True
+    private: bool = False
+
+
+@dataclass(slots=True)
 class ToolResult:
     """The outcome of one downstream call."""
 
@@ -46,6 +62,7 @@ class ToolResult:
     response: dict[str, Any] = field(default_factory=dict)
     amount: Decimal | None = None
     replayed: bool = False
+    reading: Reading | None = None
 
 
 @dataclass(slots=True)
@@ -74,6 +91,12 @@ class ToolAdapter(ABC):
     sandbox: bool = False
     supports_key_status: bool = True
     amount_field: str = "amount"
+    needs_target: bool = False
+    """Pass the target in ``arguments["target"]``, for tools whose target is the thing
+    acted on (a file, a link) rather than a label for the record."""
+    intake: bool = False
+    """Reads the agent's own incoming work (an inbox). Needs no signed line, changes
+    nothing, and everything it returns is treated as risky input."""
 
     @abstractmethod
     async def call(
