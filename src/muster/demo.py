@@ -28,7 +28,7 @@ from muster.core.records import (
 from muster.errors import MusterError
 from muster.journal.repo import WorkspaceRepo
 from muster.plugs.model import EchoProvider, ModelCall
-from muster.services.workorders import StaticRecordFetcher
+from muster.services.workorders import SeededRecordFetcher, StaticRecordFetcher
 
 WORKSPACE = "demo"
 SOURCE_ID = "returns_queue"
@@ -470,8 +470,12 @@ async def run_demo(
     }
 
 
-def demo_runtime(*, clock: Clock | None = None) -> Runtime:
-    """An in-memory runtime: SQLite, the echo provider, the in-process ledger."""
+def demo_runtime(*, clock: Clock | None = None, website: bool = False) -> Runtime:
+    """An in-memory runtime: SQLite, the echo provider, the in-process ledger.
+
+    ``website`` opens sign-up and reads each workspace's own sample records, which is what
+    the full site needs. Everything is still gone when the process stops.
+    """
     from muster.config import Settings
     from muster.journal.db import Database
 
@@ -481,13 +485,15 @@ def demo_runtime(*, clock: Clock | None = None) -> Runtime:
         model_provider="echo",
         environment="dev",
         drill_rate=0.5,
+        signup_enabled=website,
+        signup_limit_per_hour=100 if website else 5,
     )
     database = Database(settings, url=settings.database_url)
     return build_runtime(
         settings=settings,
         database=database,
         provider=EchoProvider(),
-        fetcher=StaticRecordFetcher(),
+        fetcher=SeededRecordFetcher(database) if website else StaticRecordFetcher(),
         clock=clock or _FixedishClock(),
     )
 

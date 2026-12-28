@@ -412,6 +412,11 @@ class WorkOrderService:
                 return facts
         return None
 
+    async def source_of(self, *, workspace_id: str, work_order_id: str) -> str | None:
+        """Which record source a work order was built from."""
+        async with self.database.read_session(workspace_id) as session:
+            return await self._source_id(session, work_order_id)
+
     async def _source_id(self, session: Any, work_order_id: str) -> str | None:
         from sqlalchemy import select
 

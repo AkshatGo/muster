@@ -17,6 +17,7 @@ from muster.errors import NotFound
 from muster.shield.approval import ApprovalDesk
 from muster.shield.demo import run_step
 from muster.shield.drill import live_drill
+from muster.shield.line import LineCache
 from muster.shield.suite import recorded_scores
 
 router = APIRouter(prefix="/v1", tags=["shield"])
@@ -31,6 +32,17 @@ def _desk(request: Request) -> ApprovalDesk:
 
 
 DeskDep = Annotated[ApprovalDesk, Depends(_desk)]
+
+
+@router.get("/shield/flags")
+async def flags(request: Request) -> dict[str, Any]:
+    """Six calls from one agent, each with the gate's own answer. Public, for the home page.
+
+    Run in a throwaway twin on made-up data and kept for a while, so opening the page
+    many times does not run it many times.
+    """
+    cache: LineCache = request.app.state.line_cache
+    return await cache.get()
 
 
 @router.get("/shield/rules")

@@ -107,3 +107,10 @@ class Forbidden(MusterError):
 
 class ConfigError(MusterError):
     code = "config_error"
+
+
+class SignupProblem(MusterError):
+    """Something on the sign-up form needs fixing. ``field`` says which, when one does."""
+
+    code = "signup_problem"
+    http_status = 422

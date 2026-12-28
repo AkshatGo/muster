@@ -167,6 +167,27 @@ class CreateWorkspaceRequest(Strict):
     name: str = Field(min_length=1, max_length=200)
 
 
+class SignUpRequest(Strict):
+    name: str = Field(max_length=200)
+    email: str = Field(max_length=320)
+    workspace_name: str = Field(max_length=200)
+    sample_data: bool = True
+
+
+class SignInRequest(Strict):
+    api_key: str = Field(min_length=1, max_length=200)
+
+
+class PracticeCallRequest(Strict):
+    """One call for the practice agent to make, and the email it has just read, if any."""
+
+    tool: str = Field(min_length=1, max_length=120)
+    target: str = Field(min_length=1, max_length=200)
+    arguments: dict[str, str] = Field(max_length=12)
+    email: str | None = Field(default=None, max_length=2_000)
+    intent_id: str | None = Field(default=None, max_length=120)
+
+
 class CreateActorRequest(Strict):
     email: str = Field(min_length=3, max_length=320)
     roles: list[str] = Field(default_factory=lambda: ["reviewer"])

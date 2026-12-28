@@ -12,12 +12,13 @@ import contextlib
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.staticfiles import StaticFiles
 
 from muster.api.auth import Authenticator
@@ -36,12 +37,11 @@ logger = get_logger(__name__)
 
 REQUEST_ID_HEADER = "x-request-id"
 STARTUP_WAIT_SECONDS = 90.0
+RESERVED_PATHS = frozenset({"v1", "console", "docs", "healthz", "readyz", "metrics"})
 
 
 async def _prepare(runtime: Runtime) -> None:
     """What `muster start` does before serving: migrations, then first-boot bootstrap."""
-    from pathlib import Path
-
     from muster.bootstrap import bootstrap
     from muster.migrate import apply_migrations
 
@@ -139,8 +139,10 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
     )
 
     from muster.shield.approval import ApprovalDesk
+    from muster.shield.line import LineCache
 
     app.state.approval_desk = ApprovalDesk()
+    app.state.line_cache = LineCache()
 
     if settings.cors_origins:
         app.add_middleware(
@@ -271,6 +273,7 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
         drills,
         mcp,
         model,
+        session,
         shield,
         steering,
         tasks,
@@ -295,16 +298,14 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
     app.include_router(steering.router)
     app.include_router(webhooks.router)
     app.include_router(workspaces.router)
+    app.include_router(session.router)
 
     from muster.api.routes import integrations
 
     app.include_router(integrations.router)
 
-    web_dir = settings.web_dir
-    if web_dir is not None and (web_dir / "index.html").is_file():
-        # The demo frontend (web/), built to static files. Same origin as the API, so the
-        # console's sign-in covers it and it needs no key of its own.
-        app.mount("/demo", StaticFiles(directory=web_dir, html=True), name="demo")
+    if settings.web_dir is not None and (settings.web_dir / "index.html").is_file():
+        _serve_site(app, settings.web_dir)
 
     if settings.console_enabled:
         from muster.console.accounts import router as accounts_router
@@ -320,6 +321,22 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
 
     instrument_app(app, settings)
     return app
+
+
+def _serve_site(app: FastAPI, web_dir: Path) -> None:
+    """Serve the website (web/), built to static files, on the API's own origin.
+
+    Each page is mounted by name. One mount at "/" would answer for every path the API
+    does not know, and turn its errors into HTML.
+    """
+
+    @app.get("/", include_in_schema=False)
+    async def site_home() -> FileResponse:
+        return FileResponse(web_dir / "index.html")
+
+    for entry in sorted(web_dir.iterdir()):
+        if entry.is_dir() and entry.name not in RESERVED_PATHS:
+            app.mount(f"/{entry.name}", StaticFiles(directory=entry, html=True), name=entry.name)
 
 
 def _route_of(request: Request) -> str:

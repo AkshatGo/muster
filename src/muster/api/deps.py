@@ -29,6 +29,7 @@ from muster.plugs.tools import ToolRegistry, default_registry
 from muster.services.agents import AgentService
 from muster.services.audit import AuditService
 from muster.services.drills import DrillService
+from muster.services.practice import PracticeService
 from muster.services.review import ReviewService
 from muster.services.scoreboard import ScoreboardService
 from muster.services.workorders import RecordFetcher, SeededRecordFetcher, WorkOrderService
@@ -53,6 +54,7 @@ class Runtime:
     scoreboard: ScoreboardService
     audit: AuditService
     agents: AgentService
+    practice: PracticeService
     fetcher: RecordFetcher
     plan_signer: PlanSigner
     redis: Any | None = None
@@ -137,6 +139,14 @@ def build_runtime(
     work_orders = WorkOrderService(
         database=database, fetcher=fetcher, clock=clock, signer=plan_signer
     )
+    agents = AgentService(
+        database=database,
+        action_plug=action_plug,
+        model_plug=model_plug,
+        recovery=recovery,
+        clock=clock,
+        work_orders=work_orders,
+    )
     return Runtime(
         settings=settings,
         database=database,
@@ -176,13 +186,13 @@ def build_runtime(
             clock=clock,
             signer=plan_signer,
         ),
-        agents=AgentService(
+        agents=agents,
+        practice=PracticeService(
             database=database,
-            action_plug=action_plug,
-            model_plug=model_plug,
-            recovery=recovery,
-            clock=clock,
+            registry=registry,
+            agents=agents,
             work_orders=work_orders,
+            clock=clock,
         ),
         fetcher=fetcher,
         plan_signer=plan_signer,

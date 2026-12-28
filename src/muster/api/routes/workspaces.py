@@ -110,6 +110,28 @@ async def create_api_key(
     }
 
 
+@router.get("/{workspace_id}/api-keys")
+async def list_api_keys(
+    workspace_id: str, runtime: RuntimeDep, principal: PrincipalDep
+) -> dict[str, Any]:
+    """The live keys: name and role, newest first. Never the keys themselves."""
+    principal.require("admin")
+    _same_workspace(principal, workspace_id)
+    async with runtime.database.read_session(workspace_id) as session:
+        keys = await WorkspaceRepo(session).api_keys(workspace_id=workspace_id)
+    return {
+        "api_keys": [
+            {
+                "key_id": key.id,
+                "name": key.name,
+                "role": key.role,
+                "created_at": key.created_at.isoformat() if key.created_at else None,
+            }
+            for key in keys
+        ]
+    }
+
+
 @router.delete("/{workspace_id}/api-keys/{key_id}")
 async def revoke_api_key(
     workspace_id: str, key_id: str, runtime: RuntimeDep, principal: PrincipalDep

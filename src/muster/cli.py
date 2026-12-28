@@ -435,7 +435,7 @@ def shield_serve(
     port: int = typer.Option(8080, help="Port."),
     open_browser: bool = typer.Option(True, "--open/--no-open", help="Open the browser."),
 ) -> None:
-    """The demo screens in a browser: one process, nothing to sign in to, no network."""
+    """The whole site in a browser: one process, no network, forgotten when it stops."""
     import threading
     import webbrowser
 
@@ -446,7 +446,7 @@ def shield_serve(
     from muster.shield.range import WORKSPACE, ensure_workspace
 
     configure(level="ERROR", json_output=False, force=True)
-    runtime = demo_runtime()
+    runtime = demo_runtime(website=True)
     web_dir = runtime.settings.web_dir
     if web_dir is None or not (web_dir / "index.html").is_file():
         console.print(
@@ -473,7 +473,7 @@ def shield_serve(
             await runtime.aclose()
 
     shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host  # noqa: S104
-    url = f"http://{shown}:{port}/demo/"
+    url = f"http://{shown}:{port}/"
     console.print(f"Muster is running at [bold]{url}[/bold]  (Ctrl+C to stop)")
     if open_browser:
         timer = threading.Timer(1.5, webbrowser.open, args=(url,))

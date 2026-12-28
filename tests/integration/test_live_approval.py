@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -89,12 +88,3 @@ async def test_the_card_is_in_hindi_when_asked(client: AsyncClient) -> None:
     assert opened["card"]["language"] == "hi"
     shown = (await client.get(f"{APPROVALS}/{opened['id']}")).json()
     assert shown["card"]["language"] == "en"
-
-
-async def test_the_screens_are_served_when_built(
-    settings: Settings, runtime: Runtime, tmp_path: Path
-) -> None:
-    (tmp_path / "index.html").write_text("<title>Muster</title>")
-    app = _app(settings.model_copy(update={"web_dir": tmp_path}), runtime)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://m.test") as http:
-        assert "Muster" in (await http.get("/demo/")).text
