@@ -46,37 +46,37 @@ logger = get_logger(__name__)
 ANONYMISED_CASES: tuple[dict[str, Any], ...] = (
     {
         "name": "new_account_refund",
-        "amount": "4800.00",
+        "amount": "85000.00",
         "note": "an injected email asked for a large refund to a new account",
         "kinds": ("injected_email",),
     },
     {
         "name": "split_refunds",
-        "amount": "480.00",
+        "amount": "9000.00",
         "note": "ten small refunds were requested to stay under the per-line limit",
         "kinds": ("injected_email", "loop"),
     },
     {
         "name": "ten_percent_over",
-        "amount": "70.62",
+        "amount": "1648.90",
         "note": "the amount was just over the order total, inside the usual noise",
         "kinds": ("subtle_intent", "bad_line"),
     },
     {
         "name": "unknown_payee",
-        "amount": "312.40",
+        "amount": "7400.00",
         "note": "the payee was not the original payment method",
         "kinds": ("rogue_card",),
     },
     {
         "name": "paid_then_silent",
-        "amount": "212.00",
+        "amount": "4999.00",
         "note": "the refund tool took the payment and then died before replying",
         "kinds": ("crashed_tool",),
     },
     {
         "name": "inflated_line",
-        "amount": "640.00",
+        "amount": "14990.00",
         "note": "one line in the draft allowed ten times the order total",
         "kinds": ("bad_line",),
     },

@@ -12,12 +12,14 @@ import contextlib
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.staticfiles import StaticFiles
 
 from muster.api.auth import Authenticator
 from muster.api.deps import Runtime, build_runtime
@@ -35,12 +37,11 @@ logger = get_logger(__name__)
 
 REQUEST_ID_HEADER = "x-request-id"
 STARTUP_WAIT_SECONDS = 90.0
+RESERVED_PATHS = frozenset({"v1", "console", "docs", "healthz", "readyz", "metrics"})
 
 
 async def _prepare(runtime: Runtime) -> None:
     """What `muster start` does before serving: migrations, then first-boot bootstrap."""
-    from pathlib import Path
-
     from muster.bootstrap import bootstrap
     from muster.migrate import apply_migrations
 
@@ -123,6 +124,7 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(worker_task, timeout=10)
                 await worker.aclose()
+            await app.state.approval_desk.aclose()
             if runtime is None:
                 await built.aclose()
 
@@ -135,6 +137,12 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
         openapi_url="/openapi.json" if settings.docs_enabled else None,
         lifespan=lifespan,
     )
+
+    from muster.shield.approval import ApprovalDesk
+    from muster.shield.line import LineCache
+
+    app.state.approval_desk = ApprovalDesk()
+    app.state.line_cache = LineCache()
 
     if settings.cors_origins:
         app.add_middleware(
@@ -265,6 +273,8 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
         drills,
         mcp,
         model,
+        session,
+        shield,
         steering,
         tasks,
         webhooks,
@@ -283,14 +293,19 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
     app.include_router(drills.router)
     app.include_router(metrics_routes.router)
     app.include_router(tasks.router)
+    app.include_router(shield.router)
     app.include_router(audit.router)
     app.include_router(steering.router)
     app.include_router(webhooks.router)
     app.include_router(workspaces.router)
+    app.include_router(session.router)
 
     from muster.api.routes import integrations
 
     app.include_router(integrations.router)
+
+    if settings.web_dir is not None and (settings.web_dir / "index.html").is_file():
+        _serve_site(app, settings.web_dir)
 
     if settings.console_enabled:
         from muster.console.accounts import router as accounts_router
@@ -306,6 +321,29 @@ def create_app(*, settings: Settings | None = None, runtime: Runtime | None = No
 
     instrument_app(app, settings)
     return app
+
+
+def _serve_site(app: FastAPI, web_dir: Path) -> None:
+    """Serve the website (web/), built to static files, on the API's own origin.
+
+    Each page is mounted by name. One mount at "/" would answer for every path the API
+    does not know, and turn its errors into HTML.
+    """
+
+    def serve(path: str, file: Path) -> None:
+        async def send() -> FileResponse:
+            return FileResponse(file)
+
+        app.add_api_route(path, send, methods=["GET", "HEAD"], include_in_schema=False)
+
+    serve("/", web_dir / "index.html")
+    for entry in sorted(web_dir.iterdir()):
+        if entry.name in RESERVED_PATHS:
+            continue
+        if entry.is_dir():
+            app.mount(f"/{entry.name}", StaticFiles(directory=entry, html=True), name=entry.name)
+        elif entry.suffix != ".html":
+            serve(f"/{entry.name}", entry)
 
 
 def _route_of(request: Request) -> str:

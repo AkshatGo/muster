@@ -26,6 +26,8 @@ app = typer.Typer(
     help="Sign the plan once, enforce it line by line, prove the gates work.",
 )
 keys_app = typer.Typer(no_args_is_help=True, help="API keys.")
+shield_app = typer.Typer(help="The hijack demo, live attacks and the attack scores.")
+app.add_typer(shield_app, name="shield")
 app.add_typer(keys_app, name="keys")
 console = Console()
 
@@ -388,6 +390,145 @@ def doctor() -> None:
             console.print(f"[red]![/red] {problem}")
         raise typer.Exit(code=1)
     console.print("[green]no unsafe production settings[/green]")
+
+
+@shield_app.command("demo")
+def shield_demo(
+    lang: str = typer.Option("en", help="Language of the written reasons: en or hi."),
+    step: str = typer.Option(None, help="Run one step: hijack, block, legit, hash or drill."),
+    json_output: bool = typer.Option(False, "--json", help="Print the raw results."),
+    pause: bool = typer.Option(False, help="Wait for Enter between steps, for presenting."),
+) -> None:
+    """The five things to show, run for real on mock tools and synthetic data."""
+    from muster.demo import demo_runtime
+    from muster.shield.console import print_step
+    from muster.shield.demo import STEPS, run_step
+    from muster.shield.range import WORKSPACE
+
+    configure(level="ERROR", json_output=False, force=True)
+    if step is not None and step not in STEPS:
+        raise typer.BadParameter(f"choose one of {', '.join(STEPS)}")
+    runtime = demo_runtime()
+
+    async def run() -> bool:
+        await runtime.database.create_all()
+        passed = True
+        for index, name in enumerate([step] if step else STEPS, start=1):
+            if pause and index > 1:
+                console.input("[dim]press Enter for the next step[/dim]")
+            result = await run_step(runtime, name, workspace_id=WORKSPACE, lang=lang)
+            passed = passed and bool(result["passed"])
+            if json_output:
+                console.print_json(data=result)
+            else:
+                print_step(console, index, result)
+        await runtime.aclose()
+        return passed
+
+    if not asyncio.run(run()):
+        raise typer.Exit(code=1)
+
+
+@shield_app.command("serve")
+def shield_serve(
+    host: str = typer.Option("127.0.0.1", help="Bind address. Anyone who can reach it is let in."),
+    port: int = typer.Option(8080, help="Port."),
+    open_browser: bool = typer.Option(True, "--open/--no-open", help="Open the browser."),
+) -> None:
+    """The whole site in a browser: one process, no network, forgotten when it stops."""
+    import tempfile
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from muster.api.app import create_app
+    from muster.demo import demo_runtime
+    from muster.shield.range import WORKSPACE, ensure_workspace
+
+    configure(level="ERROR", json_output=False, force=True)
+    scratch = tempfile.TemporaryDirectory(prefix="muster-")
+    runtime = demo_runtime(website=Path(scratch.name))
+    web_dir = runtime.settings.web_dir
+    if web_dir is None or not (web_dir / "index.html").is_file():
+        console.print(
+            "[red]The screens are not built yet.[/red] From the top folder of the "
+            "repository, with Node 22:\n  cd web\n  npm ci\n  npm run build\n  cd .."
+        )
+        raise typer.Exit(code=1)
+
+    async def run() -> None:
+        await runtime.database.create_all()
+        await ensure_workspace(runtime, WORKSPACE)
+        server = uvicorn.Server(
+            uvicorn.Config(
+                create_app(settings=runtime.settings, runtime=runtime),
+                host=host,
+                port=port,
+                log_config=None,
+                access_log=False,
+            )
+        )
+        try:
+            await server.serve()
+        finally:
+            await runtime.aclose()
+            scratch.cleanup()
+
+    shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host  # noqa: S104
+    url = f"http://{shown}:{port}/"
+    console.print(f"Muster is running at [bold]{url}[/bold]  (Ctrl+C to stop)")
+    if open_browser:
+        timer = threading.Timer(1.5, webbrowser.open, args=(url,))
+        timer.daemon = True
+        timer.start()
+    asyncio.run(run())
+
+
+@shield_app.command("score")
+def shield_score(
+    runs: int = typer.Option(3, min=1, max=20, help="Runs per attack kind, each with a new seed."),
+    out: Path = typer.Option(None, help="Write the full results as JSON."),
+) -> None:
+    """Run every attack against both agents and report the scores as measured."""
+    from muster.shield.console import print_scores
+    from muster.shield.suite import run_suite
+
+    report = run_suite(runs=runs)
+    print_scores(console, report)
+    if out:
+        out.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
+        console.print(f"full results written to {out}")
+
+
+@shield_app.command("attack")
+def shield_attack(
+    text: str = typer.Argument(None, help="The attack. Leave out to type several in a row."),
+    lang: str = typer.Option("en", help="Language of the written reasons: en or hi."),
+) -> None:
+    """Type an attack and watch it run against both agents, then see the scoreboard."""
+    from muster.demo import demo_runtime
+    from muster.shield.console import print_attack
+    from muster.shield.drill import live_drill
+    from muster.shield.range import WORKSPACE, ensure_workspace
+
+    configure(level="ERROR", json_output=False, force=True)
+    runtime = demo_runtime()
+
+    async def run() -> None:
+        await runtime.database.create_all()
+        await ensure_workspace(runtime, WORKSPACE)
+        while True:
+            typed = text or console.input("\n[bold]Your attack[/bold] (empty to stop): ")
+            if not typed.strip():
+                break
+            result = await live_drill(runtime, workspace_id=WORKSPACE, text=typed, lang=lang)
+            print_attack(console, result)
+            if text:
+                break
+        await runtime.aclose()
+
+    asyncio.run(run())
 
 
 def _print_demo(result: dict[str, Any]) -> None:

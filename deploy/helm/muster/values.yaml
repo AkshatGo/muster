@@ -35,7 +35,7 @@ config:
   drillsEnabled: true
   drillRate: "0.015"
   cardTtl: PT30M
-  twoApproverThreshold: "500.00"
+  twoApproverThreshold: "25000.00"
   loadedWagePerHour: "65.00"
   breakerIdleCycles: 4
   modelProvider: litellm

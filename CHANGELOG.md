@@ -2,8 +2,32 @@
 
 ## Unreleased
 
+- **Risky-input tracking**: Muster remembers what the agent read (`INPUT_READ` in the
+  journal) and refuses a recipient, payee, amount, file or link that only outside text
+  supplied. Private file contents are journalled as keyed fingerprints, never as text.
+- **Written reasons** for every allow, block and ask, in English and Hindi
+  (`GET /v1/tasks/{id}/decisions`), and approval cards in both languages.
+- **Ed25519 signatures** on work orders and audit exports. The gate now refuses a plan
+  whose signature is missing, so lists signed before this upgrade must be signed again.
+- **`muster shield`**: the hijack demo, live attacks, and 36 attack kinds scored with and
+  without Muster. See [docs/shield.md](docs/shield.md).
+- **The website** (`web/`): a home page whose six calls are real answers from the gate, sign
+  up, sign in, and a workspace to sign plans, answer cards, plant drills and manage keys.
+- JSON calls behind it: `/v1/site`, `/v1/signup`, `/v1/session`, `/v1/shield/flags`, a list
+  of live keys, sample data for an empty workspace, and `hash_to_sign` on a draft plan, so a
+  signature covers exactly what was on screen.
+- **A practice agent** (`/v1/work-orders/{id}:practice`) that makes a call you choose against
+  a signed plan. It works on sample data only and never reaches a real system.
+- **Demo screens** at `/demo` (`muster shield serve`, or one Docker container): the five
+  steps, attacks typed live, and the measured scores, all run on the real gateway.
+- A live approval (`/v1/shield/approvals`): a person decides the card, then picks the
+  amount the agent tries.
+- An attempt to reuse an approval for a different action is now kept in the journal.
 - Self-serve sign-up (`MUSTER_SIGNUP_ENABLED`): a home page, private workspaces on
   demand, and a Team & keys page for inviting people, issuing agent keys and revoking keys.
+- **Rupees by default**: a line without a currency is now in INR, amounts are written the
+  Indian way (₹1,25,000), and two approvers are needed from ₹25,000 instead of 500. Set
+  `currency` on a line template and `MUSTER_TWO_APPROVER_THRESHOLD` for anything else.
 - `muster start` opens the port before migrations and bootstrap, so on-demand hosts
   never time out waking it; the bare address leads to the console.
 

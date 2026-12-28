@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import timedelta
 from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
@@ -36,6 +37,8 @@ class Settings(BaseSettings):
     api_port: int = 8080
     console_enabled: bool = True
     docs_enabled: bool = True
+    # The built website, served at / when the directory exists (see web/).
+    web_dir: Path | None = Path("web/out")
     cors_origins: list[str] = Field(default_factory=list)
 
     secret_key: SecretStr = SecretStr("dev-only-change-me")
@@ -61,7 +64,7 @@ class Settings(BaseSettings):
     drills_enabled: bool = True
 
     card_ttl: timedelta = timedelta(minutes=30)
-    two_approver_threshold: Decimal = Decimal("500.00")
+    two_approver_threshold: Decimal = Decimal("25000.00")
     loaded_wage_per_hour: Decimal = Decimal("65.00")
 
     breaker_idle_cycles: int = 4

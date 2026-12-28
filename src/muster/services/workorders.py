@@ -11,7 +11,14 @@ from sqlalchemy.exc import IntegrityError
 from muster.clock import SYSTEM_CLOCK, Clock
 from muster.core.canonical import approval_hash
 from muster.core.models import Role, WorkOrder, WorkOrderStatus
-from muster.core.records import BuildResult, RecordSource, build_work_order
+from muster.core.records import (
+    BuildResult,
+    RecordRuleError,
+    RecordSource,
+    build_line,
+    build_work_order,
+)
+from muster.core.signing import PlanSigner
 from muster.core.workorder import verify_signature
 from muster.errors import Conflict, Forbidden, NotFound, WorkOrderState
 from muster.journal.chain import EntryType
@@ -93,8 +100,10 @@ class WorkOrderService:
         database: Database,
         fetcher: RecordFetcher | None = None,
         clock: Clock = SYSTEM_CLOCK,
+        signer: PlanSigner | None = None,
     ) -> None:
         self.database = database
+        self.signer = signer
         self.fetcher = fetcher or StaticRecordFetcher()
         self.clock = clock
 
@@ -257,8 +266,13 @@ class WorkOrderService:
             repo = WorkOrderRepo(session, workspace_id)
             work_order = await repo.get(work_order_id)
             rejected = await repo.rejected_records(work_order_id)
+        to_sign = None
+        if work_order.status is WorkOrderStatus.DRAFT and work_order.expires_at is not None:
+            to_sign = _binding(work_order, expires_at=work_order.expires_at)
         return {
             "work_order": _work_order_json(work_order),
+            # Send this back as ``expected_hash`` to sign exactly what was on screen.
+            "hash_to_sign": to_sign,
             "rejected_records": rejected,
             "signature_verifies": verify_signature(work_order),
         }
@@ -311,20 +325,14 @@ class WorkOrderService:
                 )
 
             expires_at = work_order.expires_at or now + DEFAULT_WORK_ORDER_TTL
-            binding = approval_hash(
-                scope_id=work_order.id,
-                tool="work_order",
-                target=work_order.task_type,
-                arguments=work_order.signing_payload(),
-                expires_at=expires_at,
-                workspace_id=workspace_id,
-            )
+            binding = _binding(work_order, expires_at=expires_at)
             if expected_hash and expected_hash != binding:
                 raise Conflict(
                     "the work order changed since it was displayed; review it again",
                     expected=expected_hash,
                     actual=binding,
                 )
+            signature = self.signer.sign(binding) if self.signer is not None else None
             await orders.sign(
                 work_order_id=work_order_id,
                 signed_by=signer,
@@ -343,6 +351,7 @@ class WorkOrderService:
                     "expires_at": expires_at.isoformat(),
                     "lines": len(work_order.lines),
                     "auto_signed": auto_signed,
+                    **({"signature": signature} if signature else {}),
                 },
                 work_order_id=work_order.id,
                 actor_id=signer,
@@ -359,10 +368,52 @@ class WorkOrderService:
         return {
             "work_order_id": work_order_id,
             "approval_hash": binding,
+            "signature": signature,
             "signed_by": signer,
             "signed_at": now.isoformat(),
             "expires_at": expires_at.isoformat(),
         }
+
+    async def trusted_facts(
+        self, *, workspace_id: str, work_order_id: str, tool: str, target: str
+    ) -> dict[str, Any] | None:
+        """What the system of record says about an action that is not on the list.
+
+        Read by Muster itself, never supplied by the agent. Only a record a trusted
+        process wrote counts: the same eligibility rule that builds the list decides
+        whether a late arrival may vouch for a new action.
+        """
+        async with self.database.read_session(workspace_id) as session:
+            source_id = await self._source_id(session, work_order_id)
+        if source_id is None:
+            return None
+        source = await self.source(workspace_id=workspace_id, source_id=source_id)
+        templates = [item for item in source.templates if item.tool == tool]
+        if not templates:
+            return None
+        now = self.clock.now()
+        for record in await self.fetcher.fetch(source=source, workspace_id=workspace_id):
+            for template in templates:
+                try:
+                    line = build_line(
+                        source=source, template=template, record=record, work_order_id=work_order_id
+                    )
+                except RecordRuleError:
+                    continue
+                if line.target != target:
+                    continue
+                if source.eligibility.ineligibility_reason(record, now=now):
+                    return None
+                facts = dict(line.limits.equals)
+                if line.limits.max_amount is not None:
+                    facts["max_amount"] = line.limits.max_amount
+                return facts
+        return None
+
+    async def source_of(self, *, workspace_id: str, work_order_id: str) -> str | None:
+        """Which record source a work order was built from."""
+        async with self.database.read_session(workspace_id) as session:
+            return await self._source_id(session, work_order_id)
 
     async def _source_id(self, session: Any, work_order_id: str) -> str | None:
         from sqlalchemy import select
@@ -441,6 +492,18 @@ def _default_instructions(source: RecordSource) -> str:
         "line on the signed work order. If something is not on the list, request an "
         "amendment with the facts from the record; never copy customer text into an "
         "argument."
+    )
+
+
+def _binding(work_order: WorkOrder, *, expires_at: datetime) -> str:
+    """The fingerprint a signature covers: every line, both ceilings and the expiry."""
+    return approval_hash(
+        scope_id=work_order.id,
+        tool="work_order",
+        target=work_order.task_type,
+        arguments=work_order.signing_payload(),
+        expires_at=expires_at,
+        workspace_id=work_order.workspace_id,
     )
 
 

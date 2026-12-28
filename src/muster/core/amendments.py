@@ -25,11 +25,11 @@ from muster.core.models import (
     Intent,
     WorkOrder,
 )
-from muster.core.money import quantise, to_decimal
+from muster.core.money import DEFAULT_CURRENCY, format_money, quantise, to_decimal
 from muster.core.workorder import line_mismatch_reason
 
 DEFAULT_CARD_TTL = timedelta(minutes=30)
-DEFAULT_TWO_APPROVER_THRESHOLD = Decimal("500.00")
+DEFAULT_TWO_APPROVER_THRESHOLD = Decimal("25000.00")
 BURST_WINDOW = timedelta(minutes=2)
 BURST_THRESHOLD = 5
 
@@ -87,7 +87,15 @@ def build_diff(
             _, nearest_id, changed = scored[0]
 
     amount = intent.amount(amount_field)
-    summary = _summarise(intent, amount=amount, amount_field=amount_field)
+    currency = next(
+        (
+            line.limits.currency
+            for line in (work_order.lines if work_order else [])
+            if line.tool == intent.tool
+        ),
+        DEFAULT_CURRENCY,
+    )
+    summary = _summarise(intent, amount=amount, amount_field=amount_field, currency=currency)
     return AmendmentDiff(
         summary=summary,
         tool=intent.tool,
@@ -125,10 +133,12 @@ def _differing_fields(intent: Intent, line: Any, *, amount_field: str) -> list[s
     return sorted(set(fields))
 
 
-def _summarise(intent: Intent, *, amount: Decimal | None, amount_field: str) -> str:
+def _summarise(
+    intent: Intent, *, amount: Decimal | None, amount_field: str, currency: str = DEFAULT_CURRENCY
+) -> str:
     parts = [f"+1 {intent.tool.replace('_', ' ')}", intent.target]
     if amount is not None:
-        parts.append(f"${quantise(amount)}")
+        parts.append(format_money(amount, currency))
     extra = [
         f"{key}={value}"
         for key, value in sorted(intent.arguments.items())

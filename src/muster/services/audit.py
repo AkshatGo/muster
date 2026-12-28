@@ -20,6 +20,7 @@ from typing import Any
 from muster.clock import SYSTEM_CLOCK, Clock
 from muster.core.canonical import EXPORT_DOMAIN, canonical_json, digest
 from muster.core.models import Role
+from muster.core.signing import EXPORT_SIGNATURE_DOMAIN, PlanSigner
 from muster.errors import Forbidden
 from muster.journal.chain import ChainBreak, redaction_payload, verify_chain
 from muster.journal.db import Database
@@ -33,7 +34,15 @@ PII_FIELDS = ("email", "customer_email", "name", "address", "phone", "note", "qu
 
 
 class AuditService:
-    def __init__(self, *, database: Database, signing_key: str, clock: Clock = SYSTEM_CLOCK):
+    def __init__(
+        self,
+        *,
+        database: Database,
+        signing_key: str,
+        clock: Clock = SYSTEM_CLOCK,
+        signer: PlanSigner | None = None,
+    ) -> None:
+        self.signer = signer
         self.database = database
         self.signing_key = signing_key
         self.clock = clock
@@ -100,6 +109,15 @@ class AuditService:
                 "verify": (
                     "recompute canonical JSON of this object without the signature field, "
                     "prefix it with the domain and a newline, and HMAC with the export key"
+                ),
+                # Checkable by an outsider: the public key is enough, no secret needed.
+                "ed25519": (
+                    {
+                        **self.signer.sign(body, domain=EXPORT_SIGNATURE_DOMAIN),
+                        "public_key": self.signer.public_key,
+                    }
+                    if self.signer is not None
+                    else None
                 ),
             },
         }

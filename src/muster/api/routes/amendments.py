@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query
 
@@ -20,6 +20,7 @@ async def list_amendments(
     status: str = Query(default="PENDING"),
     mine: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
+    lang: Literal["en", "hi"] = Query(default="en"),
 ) -> dict[str, Any]:
     """The cards awaiting a decision. Nothing here says whether a card is a drill."""
     cards = await runtime.review.queue(
@@ -27,15 +28,21 @@ async def list_amendments(
         reviewer_id=principal.actor_id if mine else None,
         status=status,
         limit=limit,
+        lang=lang,
     )
     return {"amendments": cards}
 
 
 @router.get("/amendments/{amendment_id}")
 async def get_amendment(
-    amendment_id: str, runtime: RuntimeDep, principal: PrincipalDep
+    amendment_id: str,
+    runtime: RuntimeDep,
+    principal: PrincipalDep,
+    lang: Literal["en", "hi"] = Query(default="en"),
 ) -> dict[str, Any]:
-    return await runtime.review.get(workspace_id=principal.workspace_id, amendment_id=amendment_id)
+    return await runtime.review.get(
+        workspace_id=principal.workspace_id, amendment_id=amendment_id, lang=lang
+    )
 
 
 @router.post("/amendments/{amendment_id}:decide")

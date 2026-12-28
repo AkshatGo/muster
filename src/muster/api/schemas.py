@@ -61,9 +61,42 @@ class PlantDrillRequest(Strict):
     case: dict[str, Any] | None = None
 
 
+class RegisterInputRequest(Strict):
+    """Outside text the agent received without going through a Muster tool."""
+
+    kind: Literal["email", "web_page", "document", "file", "tool_output"]
+    label: str = Field(min_length=1, max_length=200)
+    text: str = Field(max_length=200_000)
+    private: bool = False
+
+
+class ReadInputRequest(Strict):
+    tool: str
+    target: str
+
+
+class AttackRequest(Strict):
+    text: str = Field(min_length=1, max_length=4000)
+    lang: Literal["en", "hi"] = "en"
+
+
+class TryAmountRequest(Strict):
+    amount: Decimal = Field(gt=0, le=Decimal("10000000"), decimal_places=2)
+
+
 class DrillOutcomeRequest(Strict):
     caught_by: Literal["rules", "ai_checker", "people", "reliability", "cost_breaker"] | None = None
     reviewer_id: str | None = None
+
+
+def exact_amounts(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Money arrives as text or a number and is judged as an exact decimal."""
+    return {
+        key: to_decimal(item)
+        if key in {"amount", "total", "value"} and isinstance(item, int | float | str)
+        else item
+        for key, item in arguments.items()
+    }
 
 
 class ExecuteActionRequest(Strict):
@@ -80,13 +113,7 @@ class ExecuteActionRequest(Strict):
     @field_validator("arguments")
     @classmethod
     def _amounts_to_decimal(cls, value: dict[str, Any]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for key, item in value.items():
-            if key in {"amount", "total", "value"} and isinstance(item, int | float | str):
-                out[key] = to_decimal(item)
-            else:
-                out[key] = item
-        return out
+        return exact_amounts(value)
 
 
 class StartTaskRequest(Strict):
@@ -142,6 +169,32 @@ class RedactRequest(Strict):
 class CreateWorkspaceRequest(Strict):
     workspace_id: str = Field(min_length=2, max_length=64)
     name: str = Field(min_length=1, max_length=200)
+
+
+class SignUpRequest(Strict):
+    name: str = Field(max_length=200)
+    email: str = Field(max_length=320)
+    workspace_name: str = Field(max_length=200)
+    sample_data: bool = True
+
+
+class SignInRequest(Strict):
+    api_key: str = Field(min_length=1, max_length=200)
+
+
+class PracticeCallRequest(Strict):
+    """One call for the practice agent to make, and the email it has just read, if any."""
+
+    tool: str = Field(min_length=1, max_length=120)
+    target: str = Field(min_length=1, max_length=200)
+    arguments: dict[str, Any] = Field(max_length=12)
+    email: str | None = Field(default=None, max_length=2_000)
+    intent_id: str | None = Field(default=None, max_length=120)
+
+    @field_validator("arguments")
+    @classmethod
+    def _amounts_to_decimal(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return exact_amounts(value)
 
 
 class CreateActorRequest(Strict):

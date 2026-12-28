@@ -4,6 +4,16 @@
 # console) and the worker. Both are non-root, read-only-friendly and carry no build
 # toolchain into the final layer.
 
+# The demo screens: static files, so the runtime image needs no Node.
+FROM node:22-slim AS web
+ENV NEXT_TELEMETRY_DISABLED=1
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web ./
+RUN npm run build
+
+
 FROM python:3.12-slim AS build
 
 # UV_HTTP_TIMEOUT: the 30s default is not enough for the larger wheels on a slow or
@@ -57,6 +67,7 @@ WORKDIR /app
 COPY --from=build /opt/venv /opt/venv
 COPY migrations ./migrations
 COPY scripts ./scripts
+COPY --from=web /web/out ./web/out
 
 USER 10001:10001
 EXPOSE 8080

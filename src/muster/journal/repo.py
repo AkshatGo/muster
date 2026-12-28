@@ -197,6 +197,35 @@ class JournalRepo:
         )
         return list((await self.session.scalars(statement)).all())
 
+    async def inputs(self, task_id: str) -> list[dict[str, Any]]:
+        """What the agent has read on this task, oldest first."""
+        statement = (
+            select(JournalEntry.payload)
+            .where(
+                JournalEntry.workspace_id == self.workspace_id,
+                JournalEntry.task_id == task_id,
+                JournalEntry.type == EntryType.INPUT_READ.value,
+            )
+            .order_by(JournalEntry.seq)
+        )
+        return [dict(item or {}) for item in (await self.session.execute(statement)).scalars()]
+
+    async def plan_signature(self, work_order_id: str) -> dict[str, Any] | None:
+        """The Ed25519 signature recorded when this work order was signed."""
+        statement = (
+            select(JournalEntry.payload)
+            .where(
+                JournalEntry.workspace_id == self.workspace_id,
+                JournalEntry.task_id == f"task_{work_order_id}",
+                JournalEntry.type == EntryType.WORK_ORDER_SIGNED.value,
+            )
+            .order_by(JournalEntry.seq.desc())
+            .limit(1)
+        )
+        payload = (await self.session.execute(statement)).scalars().first()
+        signature = (payload or {}).get("signature")
+        return dict(signature) if isinstance(signature, dict) else None
+
     async def last_entry_for_key(self, idempotency_key: str) -> JournalEntry | None:
         statement = (
             select(JournalEntry)
@@ -503,6 +532,20 @@ class WorkOrderRepo:
                 closed_at=utcnow() if status is WorkOrderStatus.CLOSED else None,
             )
         )
+
+    async def covers(self, work_order_id: str, *, tool: str, target: str) -> bool:
+        """Whether any line, used or not, names this tool and target."""
+        statement = (
+            select(LineRow.line_id)
+            .where(
+                LineRow.workspace_id == self.workspace_id,
+                LineRow.work_order_id == work_order_id,
+                LineRow.tool == tool,
+                LineRow.target == target,
+            )
+            .limit(1)
+        )
+        return (await self.session.execute(statement)).first() is not None
 
     async def consume_line(self, *, line_id: str, intent_id: str) -> None:
         """Take one use of a line, atomically.

@@ -20,7 +20,7 @@
     <tbody>
     <tr><td>Action</td><td class="mono">{{ card.tool }}</td></tr>
     <tr><td>Target</td><td class="mono">{{ card.target }}</td></tr>
-    {% if card.amount %}<tr><td>Amount</td><td class="mono">${{ card.amount }}</td></tr>{% endif %}
+    {% if card.amount %}<tr><td>Amount</td><td class="mono">{{ card.amount | money }}</td></tr>{% endif %}
     {% for key, value in card.record_facts.items() %}
       <tr><td>{{ key | replace("_", " ") }}</td><td class="mono">{{ value }}</td></tr>
     {% endfor %}

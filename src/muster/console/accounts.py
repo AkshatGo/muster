@@ -11,6 +11,7 @@ import re
 import secrets
 import time
 from collections import defaultdict, deque
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from muster.api.auth import SESSION_COOKIE, Principal, generate_key, hash_key, s
 from muster.api.deps import Runtime, get_runtime
 from muster.bootstrap import ADMIN_ROLES
 from muster.core.models import Role
-from muster.errors import Forbidden, NotFound
+from muster.errors import Forbidden, NotFound, SignupProblem
 from muster.journal.repo import WorkspaceRepo
 from muster.logging import get_logger
 
@@ -60,7 +61,7 @@ def _slug(name: str) -> str:
     return f"{base}-{secrets.token_hex(3)}"
 
 
-def _session_cookie(response: Response, runtime: Runtime, *, principal: Principal) -> None:
+def set_session(response: Response, runtime: Runtime, *, principal: Principal) -> None:
     settings = runtime.settings
     response.set_cookie(
         SESSION_COOKIE,
@@ -87,6 +88,85 @@ def _signed_in_person(request: Request) -> Principal:
 def _require_admin(principal: Principal) -> None:
     if Role.ADMIN.value not in principal.roles:
         raise Forbidden("only a workspace admin can manage the team")
+
+
+@dataclass(slots=True)
+class NewWorkspace:
+    """What sign-up hands back once. The keys are not stored and cannot be shown again."""
+
+    workspace_id: str
+    name: str
+    email: str
+    admin_key: str
+    agent_key: str
+    sample_data: bool
+
+    @property
+    def owner(self) -> Principal:
+        return Principal(
+            workspace_id=self.workspace_id, actor_id=self.email, roles=list(ADMIN_ROLES)
+        )
+
+
+async def open_workspace(
+    request: Request, *, name: str, email: str, workspace_name: str, sample_data: bool
+) -> NewWorkspace:
+    """Create a private workspace and its owner. The page and the API both sign up here."""
+    runtime = get_runtime(request)
+    settings = runtime.settings
+    if not settings.signup_enabled:
+        raise NotFound("sign-up is not open on this deployment")
+    name, email, workspace_name = name.strip(), email.strip().lower(), workspace_name.strip()
+    if not EMAIL.match(email):
+        raise SignupProblem("Enter a valid email address.", field="email")
+    if not 1 <= len(workspace_name) <= 80:
+        raise SignupProblem(
+            "Give your workspace a name (up to 80 characters).", field="workspace_name"
+        )
+    if not 1 <= len(name) <= 120:
+        raise SignupProblem("Enter your name.", field="name")
+    if not _allow_signup(
+        request.client.host if request.client else "?", settings.signup_limit_per_hour
+    ):
+        raise SignupProblem(
+            "Too many workspaces created from this network in the last hour. Try later."
+        )
+
+    workspace_id = _slug(workspace_name)
+    pepper = settings.secret_key.get_secret_value()
+    admin_key, agent_key = generate_key(), generate_key()
+    async with runtime.database.session(workspace_id) as session:
+        repo = WorkspaceRepo(session)
+        await repo.ensure(workspace_id=workspace_id, name=workspace_name)
+        admin = await repo.add_actor(
+            workspace_id=workspace_id, email=email, roles=list(ADMIN_ROLES), display_name=name
+        )
+        await repo.create_api_key(
+            workspace_id=workspace_id,
+            name=f"{email} (owner)",
+            role="admin",
+            key_hash=hash_key(admin_key, pepper=pepper),
+            actor_id=admin.id,
+        )
+        await repo.create_api_key(
+            workspace_id=workspace_id,
+            name="first agent",
+            role="agent",
+            key_hash=hash_key(agent_key, pepper=pepper),
+        )
+    if sample_data:
+        from muster.demo import seed
+
+        await seed(runtime, workspace_id=workspace_id)
+    logger.info("workspace created", workspace_id=workspace_id, sample_data=sample_data)
+    return NewWorkspace(
+        workspace_id=workspace_id,
+        name=workspace_name,
+        email=email,
+        admin_key=admin_key,
+        agent_key=agent_key,
+        sample_data=sample_data,
+    )
 
 
 @router.get("/")
@@ -116,80 +196,39 @@ async def signup(
     sample_data: str | None = Form(None),
 ) -> Response:
     runtime = get_runtime(request)
-    settings = runtime.settings
-    if not settings.signup_enabled:
-        raise NotFound("sign-up is not open on this deployment")
-
-    form = {"name": name, "email": email, "workspace_name": workspace_name}
-    email = email.strip().lower()
-    problem = ""
-    if not EMAIL.match(email):
-        problem = "Enter a valid email address."
-    elif not 1 <= len(workspace_name.strip()) <= 80:
-        problem = "Give your workspace a name (up to 80 characters)."
-    elif not 1 <= len(name.strip()) <= 120:
-        problem = "Enter your name."
-    elif not _allow_signup(
-        request.client.host if request.client else "?", settings.signup_limit_per_hour
-    ):
-        problem = "Too many workspaces created from this network in the last hour. Try later."
-    if problem:
+    try:
+        created = await open_workspace(
+            request,
+            name=name,
+            email=email,
+            workspace_name=workspace_name,
+            sample_data=bool(sample_data),
+        )
+    except SignupProblem as problem:
         return templates.TemplateResponse(
             request=request,
             name="signup.html",
-            context={"error": problem, "form": form},
+            context={
+                "error": problem.message,
+                "form": {"name": name, "email": email, "workspace_name": workspace_name},
+            },
             status_code=422,
         )
-
-    workspace_id = _slug(workspace_name)
-    pepper = settings.secret_key.get_secret_value()
-    admin_key, agent_key = generate_key(), generate_key()
-    async with runtime.database.session(workspace_id) as session:
-        repo = WorkspaceRepo(session)
-        await repo.ensure(workspace_id=workspace_id, name=workspace_name.strip())
-        admin = await repo.add_actor(
-            workspace_id=workspace_id,
-            email=email,
-            roles=list(ADMIN_ROLES),
-            display_name=name.strip(),
-        )
-        await repo.create_api_key(
-            workspace_id=workspace_id,
-            name=f"{email} (owner)",
-            role="admin",
-            key_hash=hash_key(admin_key, pepper=pepper),
-            actor_id=admin.id,
-        )
-        await repo.create_api_key(
-            workspace_id=workspace_id,
-            name="first agent",
-            role="agent",
-            key_hash=hash_key(agent_key, pepper=pepper),
-        )
-    if sample_data:
-        from muster.demo import seed
-
-        await seed(runtime, workspace_id=workspace_id)
-    logger.info("workspace created", workspace_id=workspace_id, sample_data=bool(sample_data))
 
     response = templates.TemplateResponse(
         request=request,
         name="welcome.html",
         context={
-            "workspace_id": workspace_id,
-            "workspace_name": workspace_name.strip(),
-            "admin_key": admin_key,
-            "agent_key": agent_key,
-            "base_url": (settings.public_url or str(request.base_url)).rstrip("/"),
-            "sample_data": bool(sample_data),
+            "workspace_id": created.workspace_id,
+            "workspace_name": created.name,
+            "admin_key": created.admin_key,
+            "agent_key": created.agent_key,
+            "base_url": (runtime.settings.public_url or str(request.base_url)).rstrip("/"),
+            "sample_data": created.sample_data,
         },
     )
     response.headers["cache-control"] = "no-store"
-    _session_cookie(
-        response,
-        runtime,
-        principal=Principal(workspace_id=workspace_id, actor_id=email, roles=list(ADMIN_ROLES)),
-    )
+    set_session(response, runtime, principal=created.owner)
     return response
 
 

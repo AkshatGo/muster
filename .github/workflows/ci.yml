@@ -51,6 +51,22 @@ jobs:
           name: coverage
           path: coverage.xml
 
+  web:
+    name: demo screens
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
   drill-safety:
     # Its own job so the result is visible on the pull request without reading a log:
     # a drill that reaches a live tool must fail the build, loudly.
@@ -147,6 +163,8 @@ jobs:
       - run: uv sync --locked --extra dev --extra mcp
       - name: the specification's worked examples still hold
         run: uv run muster demo
+      - name: the hackathon demo steps
+        run: uv run muster shield demo
 
   deploy-manifests:
     name: chart, terraform and image

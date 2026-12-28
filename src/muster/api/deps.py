@@ -17,6 +17,7 @@ from muster.clock import SYSTEM_CLOCK, Clock
 from muster.config import Settings, get_settings
 from muster.core.amendments import ReviewPolicy
 from muster.core.cost import BreakerPolicy, CostPolicy
+from muster.core.signing import PlanSigner
 from muster.core.steering import SteeringPolicy
 from muster.journal.db import Database
 from muster.leases import Leases, RedisLeases
@@ -28,6 +29,7 @@ from muster.plugs.tools import ToolRegistry, default_registry
 from muster.services.agents import AgentService
 from muster.services.audit import AuditService
 from muster.services.drills import DrillService
+from muster.services.practice import PracticeService
 from muster.services.review import ReviewService
 from muster.services.scoreboard import ScoreboardService
 from muster.services.workorders import RecordFetcher, SeededRecordFetcher, WorkOrderService
@@ -52,7 +54,9 @@ class Runtime:
     scoreboard: ScoreboardService
     audit: AuditService
     agents: AgentService
+    practice: PracticeService
     fetcher: RecordFetcher
+    plan_signer: PlanSigner
     redis: Any | None = None
 
     async def aclose(self) -> None:
@@ -100,6 +104,8 @@ def build_runtime(
         prices=DEFAULT_PRICES,
         default_price=DEFAULT_PRICES[DEFAULT_MODEL],
     )
+    secret = settings.secret_key.get_secret_value()
+    plan_signer = PlanSigner(secret)
     action_plug = ActionPlug(
         database=database,
         registry=registry,
@@ -109,6 +115,8 @@ def build_runtime(
         tool_timeout=settings.tool_timeout_seconds,
         max_attempts=settings.tool_max_attempts,
         rng=rng,
+        plan_signer=plan_signer,
+        input_key=secret,
     )
     model_plug = ModelPlug(
         database=database,
@@ -128,6 +136,17 @@ def build_runtime(
 
         fetcher = ConnectorRecordFetcher(settings=settings, fallback=SeededRecordFetcher(database))
 
+    work_orders = WorkOrderService(
+        database=database, fetcher=fetcher, clock=clock, signer=plan_signer
+    )
+    agents = AgentService(
+        database=database,
+        action_plug=action_plug,
+        model_plug=model_plug,
+        recovery=recovery,
+        clock=clock,
+        work_orders=work_orders,
+    )
     return Runtime(
         settings=settings,
         database=database,
@@ -138,7 +157,7 @@ def build_runtime(
         action_plug=action_plug,
         model_plug=model_plug,
         recovery=recovery,
-        work_orders=WorkOrderService(database=database, fetcher=fetcher, clock=clock),
+        work_orders=work_orders,
         review=ReviewService(
             database=database,
             policy=review_policy,
@@ -165,15 +184,18 @@ def build_runtime(
             database=database,
             signing_key=settings.export_signing_key.get_secret_value(),
             clock=clock,
+            signer=plan_signer,
         ),
-        agents=AgentService(
+        agents=agents,
+        practice=PracticeService(
             database=database,
-            action_plug=action_plug,
-            model_plug=model_plug,
-            recovery=recovery,
+            registry=registry,
+            agents=agents,
+            work_orders=work_orders,
             clock=clock,
         ),
         fetcher=fetcher,
+        plan_signer=plan_signer,
         redis=redis_client,
     )
 

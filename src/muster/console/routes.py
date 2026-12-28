@@ -15,11 +15,13 @@ from muster.api.auth import SESSION_COOKIE, Principal, read_session, sign_sessio
 from muster.api.deps import Runtime, get_runtime
 from muster.console import oidc
 from muster.core.models import Role
+from muster.core.money import DEFAULT_CURRENCY, format_money
 from muster.errors import MusterError, Unauthenticated
 from muster.journal.repo import WorkspaceRepo
 
 router = APIRouter(prefix="/console", tags=["console"], include_in_schema=False)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+templates.env.filters["money"] = format_money
 
 
 def _principal(request: Request) -> Principal:
@@ -217,10 +219,8 @@ async def sign_screen(request: Request, work_order_id: str) -> HTMLResponse:
     detail = await runtime.work_orders.detail(
         workspace_id=principal.workspace_id, work_order_id=work_order_id
     )
-    total = sum(
-        float(line["limits"]["max_amount"] or 0) * line["uses"]
-        for line in detail["work_order"]["lines"]
-    )
+    lines = detail["work_order"]["lines"]
+    total = sum(float(line["limits"]["max_amount"] or 0) * line["uses"] for line in lines)
     return templates.TemplateResponse(
         request=request,
         name="sign.html",
@@ -230,6 +230,7 @@ async def sign_screen(request: Request, work_order_id: str) -> HTMLResponse:
             "rejected": detail["rejected_records"],
             "verifies": detail["signature_verifies"],
             "ceiling": total,
+            "currency": lines[0]["limits"]["currency"] if lines else DEFAULT_CURRENCY,
             "can_sign": _can(principal, Role.SIGNER.value),
         },
     )

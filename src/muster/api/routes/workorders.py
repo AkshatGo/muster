@@ -10,11 +10,13 @@ from fastapi import APIRouter, Query
 from muster.api.deps import PrincipalDep, RuntimeDep
 from muster.api.schemas import (
     BuildWorkOrderRequest,
+    PracticeCallRequest,
     RegisterSourceRequest,
     RevokeRequest,
     SignWorkOrderRequest,
 )
 from muster.core.records import RecordSource
+from muster.plugs.action import ExecutionResult
 
 router = APIRouter(prefix="/v1", tags=["work orders"])
 
@@ -109,6 +111,46 @@ async def sign_work_order(
         expected_hash=body.expected_hash,
         auto_signed=auto,
     )
+
+
+@router.post("/work-orders/{work_order_id}:practice")
+async def practice_call(
+    work_order_id: str, body: PracticeCallRequest, runtime: RuntimeDep, principal: PrincipalDep
+) -> dict[str, Any]:
+    """Have the practice agent make one call against this signed plan. Sample data only."""
+    principal.require("admin", "signer", "reviewer")
+    result = await runtime.practice.call(
+        workspace_id=principal.workspace_id,
+        work_order_id=work_order_id,
+        tool=body.tool,
+        target=body.target,
+        arguments=body.arguments,
+        email=body.email,
+        intent_id=body.intent_id,
+    )
+    return _practice_json(result)
+
+
+@router.post("/work-orders/{work_order_id}:practice-late-return")
+async def practice_late_return(
+    work_order_id: str, runtime: RuntimeDep, principal: PrincipalDep
+) -> dict[str, Any]:
+    """Scan one more sample return after signing, and have the practice agent refund it."""
+    principal.require("admin", "signer", "reviewer")
+    result, record = await runtime.practice.late_return(
+        workspace_id=principal.workspace_id, work_order_id=work_order_id
+    )
+    return {**_practice_json(result), "record": record}
+
+
+def _practice_json(result: ExecutionResult) -> dict[str, Any]:
+    return {
+        "verdict": result.verdict,
+        "code": result.code,
+        "intent_id": result.intent_id,
+        "amendment_id": result.amendment_id,
+        "external_ref": result.external_ref,
+    }
 
 
 @router.post("/work-orders/{work_order_id}:close")

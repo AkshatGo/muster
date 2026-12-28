@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from muster.api.deps import PrincipalDep, RuntimeDep
-from muster.api.schemas import StartTaskRequest
+from muster.api.schemas import ReadInputRequest, RegisterInputRequest, StartTaskRequest
+from muster.plugs.tools import Reading
 
 router = APIRouter(prefix="/v1", tags=["tasks"])
 
@@ -29,6 +30,51 @@ async def start_task(
 async def get_task(task_id: str, runtime: RuntimeDep, principal: PrincipalDep) -> dict[str, Any]:
     """What remains: unused lines, spend, and whether the breaker has tripped."""
     return await runtime.agents.state(workspace_id=principal.workspace_id, task_id=task_id)
+
+
+@router.post("/tasks/{task_id}/inputs", status_code=201)
+async def register_input(
+    task_id: str, body: RegisterInputRequest, runtime: RuntimeDep, principal: PrincipalDep
+) -> dict[str, Any]:
+    """Tell Muster what the agent read, so later actions can be traced back to it.
+
+    Text registered here is always treated as risky. There is deliberately no way to
+    register it as trusted: trust comes from records, not from the caller.
+    """
+    source_id = await runtime.agents.register_input(
+        workspace_id=principal.workspace_id,
+        task_id=task_id,
+        reading=Reading(kind=body.kind, label=body.label, text=body.text, private=body.private),
+    )
+    return {"task_id": task_id, "source_id": source_id, "risky": True}
+
+
+@router.post("/tasks/{task_id}:read")
+async def read_input(
+    task_id: str, body: ReadInputRequest, runtime: RuntimeDep, principal: PrincipalDep
+) -> dict[str, Any]:
+    """Read incoming work (an inbox) through Muster. The text is remembered as risky."""
+    text = await runtime.agents.read_input(
+        workspace_id=principal.workspace_id, task_id=task_id, tool=body.tool, target=body.target
+    )
+    return {"task_id": task_id, "target": body.target, "content": text, "risky": True}
+
+
+@router.get("/tasks/{task_id}/decisions")
+async def task_decisions(
+    task_id: str,
+    runtime: RuntimeDep,
+    principal: PrincipalDep,
+    lang: Literal["en", "hi"] = Query(default="en"),
+) -> dict[str, Any]:
+    """Every allow, block and ask on this task, each with its written reason."""
+    principal.require("admin", "signer", "reviewer", "auditor", "viewer")
+    return {
+        "task_id": task_id,
+        "decisions": await runtime.agents.decisions(
+            workspace_id=principal.workspace_id, task_id=task_id, lang=lang
+        ),
+    }
 
 
 @router.post("/tasks/{task_id}:resume")

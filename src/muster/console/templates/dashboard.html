@@ -18,7 +18,7 @@ are doing.</p>
     {% for card in cards %}
       <tr>
         <td>{{ card.summary }}</td>
-        <td class="mono">{% if card.amount %}${{ card.amount }}{% else %}&mdash;{% endif %}</td>
+        <td class="mono">{% if card.amount %}{{ card.amount | money }}{% else %}&mdash;{% endif %}</td>
         <td>{{ card.approvals | length }}/{{ card.required_approvals }}</td>
         <td>{% if card.seconds_left is not none %}{{ (card.seconds_left // 60) }} min{% else %}&mdash;{% endif %}</td>
         <td><a href="/console/cards/{{ card.id }}">Review</a></td>

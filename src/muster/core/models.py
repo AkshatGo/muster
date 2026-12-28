@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from muster.core.money import quantise, to_decimal
+from muster.core.money import DEFAULT_CURRENCY, quantise, to_decimal
 
 JsonValue = str | int | bool | None | Decimal | list[Any] | dict[str, Any]
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
@@ -97,7 +97,7 @@ class LineLimits(Frozen):
     one_of: dict[str, list[JsonValue]] = Field(default_factory=dict)
     max_amount: Decimal | None = None
     amount_field: str = "amount"
-    currency: str = "USD"
+    currency: str = DEFAULT_CURRENCY
 
     @field_validator("max_amount", mode="before")
     @classmethod

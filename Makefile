@@ -8,7 +8,7 @@ POSTGRES_URL ?= postgresql+asyncpg://muster:muster@localhost:5432/muster
 COMPOSE := docker compose -f deploy/docker-compose.yml
 
 .DEFAULT_GOAL := help
-.PHONY: help install check lint types test test-all chaos postgres eval demo \
+.PHONY: help install check lint types test test-all chaos postgres eval demo web screens \
         up down logs seed migrate schema verify image clean
 
 help: ## list the targets
@@ -47,6 +47,12 @@ eval: ## attacks stopped against human decisions, and the release gates
 
 demo: ## the specification's worked examples, end to end
 	$(PY) -m muster.cli demo
+
+web: ## build the demo screens (needs Node 22)
+	cd web && npm ci && npm run build
+
+screens: web ## build the demo screens and open them
+	$(PY) -m muster.cli shield serve
 
 up: ## the whole stack on a laptop
 	$(COMPOSE) up --build -d

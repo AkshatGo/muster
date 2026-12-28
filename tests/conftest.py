@@ -59,6 +59,7 @@ def settings(request: pytest.FixtureRequest) -> Settings:
     url = os.getenv(race.kwargs.get("database_env", "MUSTER_RACE_DATABASE_URL")) if race else None
     return Settings(
         environment="test",
+        web_dir=None,  # a site built on this machine must not change what a test sees
         database_url=url or "sqlite+aiosqlite:///:memory:",
         use_redis=bool(url),
         redis_url=os.environ["MUSTER_RACE_REDIS_URL"] if url else "redis://localhost:6379/0",
