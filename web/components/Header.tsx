@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { Brand } from "@/components/Brand";
 import { api, type Site } from "@/lib/api";
 
 /** What this deployment offers: whether sign-up is open, and whether you are signed in. */
@@ -20,9 +21,7 @@ export function useSite(): Site | null {
 export function Header({ site }: { site: Site | null }) {
   return (
     <header className="top">
-      <Link className="brand" href="/">
-        Muster
-      </Link>
+      <Brand />
       <nav aria-label="Main">
         <Link href="/#how">How it works</Link>
         <Link href="/demo/">Demo</Link>

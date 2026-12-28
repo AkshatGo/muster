@@ -29,7 +29,7 @@ from muster.core.models import (
     WorkOrder,
     WorkOrderStatus,
 )
-from muster.core.money import quantise
+from muster.core.money import DEFAULT_CURRENCY, quantise
 
 FREE_TEXT_MARKER = "free_text"
 
@@ -124,7 +124,7 @@ class LineTemplate(Frozen):
     fields: list[FieldMapping] = Field(default_factory=list)
     uses: int = Field(default=1, ge=1, le=100)
     amount_field: str = "amount"
-    currency: str = "USD"
+    currency: str = DEFAULT_CURRENCY
     note_template: str | None = None
 
 

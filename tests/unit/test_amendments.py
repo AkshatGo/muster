@@ -161,7 +161,7 @@ def test_the_requester_cannot_approve_their_own_card() -> None:
 
 
 def test_high_value_needs_two_approvers() -> None:
-    big = intent(arguments={"amount": Decimal("900.00"), "payee": "pm_1011"})
+    big = intent(arguments={"amount": Decimal("30000.00"), "payee": "pm_1011"})
     card = open_card(
         intent=big,
         diff=build_diff(intent=big, work_order=work_order()),
@@ -177,7 +177,7 @@ def test_high_value_needs_two_approvers() -> None:
 
 
 def test_nobody_votes_twice() -> None:
-    big = intent(arguments={"amount": Decimal("900.00"), "payee": "pm_1011"})
+    big = intent(arguments={"amount": Decimal("30000.00"), "payee": "pm_1011"})
     card = open_card(
         intent=big,
         diff=build_diff(intent=big, work_order=work_order()),
@@ -191,7 +191,7 @@ def test_nobody_votes_twice() -> None:
 
 
 def test_one_rejection_ends_it() -> None:
-    big = intent(arguments={"amount": Decimal("900.00"), "payee": "pm_1011"})
+    big = intent(arguments={"amount": Decimal("30000.00"), "payee": "pm_1011"})
     card = open_card(
         intent=big,
         diff=build_diff(intent=big, work_order=work_order()),

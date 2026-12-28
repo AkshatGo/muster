@@ -7,7 +7,7 @@ field; nothing an agent reads can add one.</p>
 
 <div class="panel grid">
   <div class="stat">{{ wo.lines | length }}<small>lines, each usable once</small></div>
-  <div class="stat">${{ "%.2f" | format(ceiling) }}<small>most this plan can move</small></div>
+  <div class="stat">{{ ceiling | money(currency) }}<small>most this plan can move</small></div>
   <div class="stat">{{ wo.status }}<small>status{% if wo.signed_by %} · signed by {{ wo.signed_by }}{% endif %}</small></div>
   <div class="stat">{{ rejected | length }}<small>records left out</small></div>
 </div>
@@ -29,7 +29,7 @@ field; nothing an agent reads can add one.</p>
       <td class="mono">{{ line.line_id[:14] }}</td>
       <td>{{ line.tool }}</td>
       <td class="mono">{{ line.target }}</td>
-      <td class="mono">{% if line.limits.max_amount %}&le; ${{ line.limits.max_amount }}{% else %}&mdash;{% endif %}</td>
+      <td class="mono">{% if line.limits.max_amount %}&le; {{ line.limits.max_amount | money(line.limits.currency) }}{% else %}&mdash;{% endif %}</td>
       <td class="mono">
         {% for key, value in line.limits.equals.items() %}{{ key }}={{ value }}<br>{% endfor %}
         {% for key, values in line.limits.one_of.items() %}{{ key }}&isin;{{ values | join("|") }}<br>{% endfor %}

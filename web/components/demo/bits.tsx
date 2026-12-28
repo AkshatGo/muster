@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { FlatFlag } from "@/components/Flag";
+import { Verdict } from "@/components/Verdict";
 import type { ApiError, Decision, Lang } from "@/lib/api";
 
 export function Problem({ error }: { error: ApiError | null }) {
@@ -16,8 +16,7 @@ export function Problem({ error }: { error: ApiError | null }) {
 export function Stamp({ children, lang }: { children: ReactNode; lang?: Lang }) {
   return (
     <span className="stamp" lang={lang}>
-      <FlatFlag name="N" />
-      {children}
+      <Verdict verdict="BLOCK">{children}</Verdict>
     </span>
   );
 }
@@ -26,14 +25,17 @@ export function Stamp({ children, lang }: { children: ReactNode; lang?: Lang }) 
 export function Reason({ decision, lang }: { decision: Decision; lang: Lang }) {
   return (
     <div className="reason" lang={lang}>
-      {decision.because.length > 0 && (
-        <ul>
-          {decision.because.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      )}
       <p>{decision.rule.text}</p>
+      {decision.because.length > 0 && (
+        <details>
+          <summary>{lang === "hi" ? "पूरा कारण देखें" : "See the evidence"}</summary>
+          <ul>
+            {decision.because.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

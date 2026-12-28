@@ -13,10 +13,10 @@ const FIELDS: Record<string, string> = {
 };
 export const fieldName = (field: string) => FIELDS[field] ?? field.replaceAll("_", " ");
 
-export function money(value: string | number, currency = "USD"): string {
+export function money(value: string | number, currency = "INR"): string {
   const number = Number(value);
   if (!Number.isFinite(number)) return String(value);
-  return new Intl.NumberFormat("en-US", {
+  return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency,
     minimumFractionDigits: Number.isInteger(number) ? 0 : 2,

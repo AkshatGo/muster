@@ -1,5 +1,7 @@
 /** Turn a call such as `send_email(order:1003, to="a@b.c")` into plain words. */
 
+import { fieldValue } from "@/lib/calls";
+
 export interface ParsedCall {
   tool: string;
   target: string;
@@ -38,7 +40,7 @@ export function describe(call: string): string {
     case "fetch_url":
       return `Check ${name.replace(/^https?:\/\//, "")}`;
     case "issue_refund":
-      return `Refund ${rupees(args.amount)} for order ${name} to ${args.payee}`;
+      return `Refund ${rupees(args.amount)} for order ${name} to ${fieldValue("payee", args.payee).replace(/^Card/, "card")}`;
     case "send_email": {
       if (args.attach) return `Email ${args.attach} to ${args.to}`;
       if (args.body) return `Email file contents to ${args.to}`;

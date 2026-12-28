@@ -4,18 +4,18 @@ import { useState } from "react";
 
 import { Practice } from "@/components/workspace/Practice";
 import { STATUS } from "@/components/workspace/Plans";
-import {
-  Answer,
-  Failed,
-  useAct,
-  useLoad,
-  When,
-  Why,
-  type ViewProps,
-} from "@/components/workspace/shared";
+import { Failed, useAct, useLoad, When, Why, type ViewProps } from "@/components/workspace/shared";
+import { Verdict } from "@/components/Verdict";
 import { api, type Line, type Timestamped } from "@/lib/api";
-import { fieldName, fieldValue, money, place, shortCall, toolName, when } from "@/lib/calls";
+import { fieldValue, money, place, shortCall, toolName, when } from "@/lib/calls";
 import { parseCall } from "@/lib/describe";
+
+const TABS = [
+  { id: "actions", name: "Allowed actions" },
+  { id: "try", name: "Try it" },
+  { id: "history", name: "History" },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
 
 /** Everything a signed line fixes, as the arguments a call would carry. */
 export function lineValues(line: Line): Record<string, string> {
@@ -28,6 +28,7 @@ export function Plan({ id, can }: ViewProps & { id: string }) {
   const log = useLoad(() => api.decisions(id), id, 5_000);
   const { busy, error, act } = useAct();
   const [stopping, setStopping] = useState(false);
+  const [tab, setTab] = useState<Tab>("actions");
   const refresh = () => Promise.all([plan.refresh(), log.refresh()]);
 
   const detail = plan.data;
@@ -51,8 +52,56 @@ export function Plan({ id, can }: ViewProps & { id: string }) {
   const total = lines.reduce((sum, line) => sum + Number(line.limits.max_amount ?? 0), 0);
   const currency = lines[0]?.limits.currency;
 
+  const tried = log.data?.decisions ?? [];
+  const canTry = signed && can("admin", "signer", "reviewer");
+  const tabs = TABS.filter((item) => item.id !== "try" || canTry);
+  const shown = draft || (tab === "try" && !canTry) ? "actions" : tab;
+
+  const leftOutRecords = detail.rejected_records.length > 0 && (
+    <section className="left-out">
+      <h2>Left out of this plan</h2>
+      <ul>
+        {detail.rejected_records.map((item) => (
+          <li key={item.record_id}>
+            <b>Record {item.record_id}</b> {leftOut(item.reason)}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+  const stop = !stopping ? (
+    <button className="plain" onClick={() => setStopping(true)}>
+      Stop this plan
+    </button>
+  ) : (
+    <form
+      className="stop"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const reason = String(new FormData(event.currentTarget).get("reason")).trim();
+        void act(async () => {
+          await api.revoke(id, reason);
+          setStopping(false);
+          await refresh();
+        });
+      }}
+    >
+      <label htmlFor="reason">Why are you stopping it?</label>
+      <input id="reason" name="reason" minLength={3} maxLength={500} required autoFocus />
+      <button className="button danger" disabled={busy}>
+        Stop this plan
+      </button>
+      <button type="button" className="plain" onClick={() => setStopping(false)}>
+        Keep it running
+      </button>
+    </form>
+  );
+
   return (
     <>
+      <a className="back" href="#plans">
+        All plans
+      </a>
       <div className="view-head">
         <h1>
           {draft
@@ -62,45 +111,21 @@ export function Plan({ id, can }: ViewProps & { id: string }) {
               : `${STATUS[order.status]}. Nothing more can run`}
         </h1>
         <p>
-          Built <When at={order.created_at} /> by {order.created_by}.{" "}
-          {total > 0 && `At most ${money(total, currency)} can be refunded.`}
+          {total > 0 && `At most ${money(total, currency)} can be refunded. `}
+          {order.signed_by && `Signed by ${order.signed_by}. `}
+          {draft || signed ? "Valid until " : "Was valid until "}
+          <When at={order.expires_at} />.
         </p>
       </div>
       <Failed error={plan.error ?? error} />
 
-      <div className={`slip signature ${draft ? "waiting" : ""}`}>
-        <dl>
-          {order.signed_by && order.signed_at && (
-            <div>
-              <dt>Signed by</dt>
-              <dd>
-                {order.signed_by}, <When at={order.signed_at} />
-              </dd>
-            </div>
-          )}
-          <div>
-            <dt>{draft ? "Your signature will cover" : "Fingerprint"}</dt>
-            <dd className="print">{detail.hash_to_sign ?? order.approval_hash}</dd>
-          </div>
-          <div>
-            <dt>{draft || signed ? "Valid until" : "Was valid until"}</dt>
-            <dd>
-              <When at={order.expires_at} />
-            </dd>
-          </div>
-          {signed && (
-            <div>
-              <dt>Checked just now</dt>
-              <dd>
-                {detail.signature_verifies
-                  ? "The lines still match the signature"
-                  : "The lines no longer match the signature"}
-              </dd>
-            </div>
-          )}
-        </dl>
-        {draft &&
-          (can("signer", "admin") ? (
+      {draft &&
+        (can("signer", "admin") ? (
+          <div className="slip signing-bar">
+            <p>
+              Check the list below. Your signature covers every line, and nothing can run without
+              it.
+            </p>
             <button
               className="button"
               disabled={busy}
@@ -113,93 +138,95 @@ export function Plan({ id, can }: ViewProps & { id: string }) {
             >
               {busy ? "Signing…" : "Sign this plan"}
             </button>
-          ) : (
-            <p>Only a signer can sign this plan.</p>
+          </div>
+        ) : (
+          <p>Only a signer can sign this plan.</p>
+        ))}
+
+      {!draft && (
+        <div className="tabs" role="tablist" aria-label="Parts of this plan">
+          {tabs.map((item) => (
+            <button
+              key={item.id}
+              role="tab"
+              id={`tab-${item.id}`}
+              aria-selected={shown === item.id}
+              aria-controls="plan-panel"
+              onClick={() => setTab(item.id)}
+            >
+              {item.name}
+              {item.id === "history" && tried.length > 0 && <span>{tried.length}</span>}
+            </button>
           ))}
-        {signed && can("signer", "admin") && !stopping && (
-          <button className="plain" onClick={() => setStopping(true)}>
-            Stop this plan
-          </button>
-        )}
-        {signed && stopping && (
-          <form
-            className="stop"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const reason = String(new FormData(event.currentTarget).get("reason")).trim();
-              void act(async () => {
-                await api.revoke(id, reason);
-                setStopping(false);
-                await refresh();
-              });
-            }}
-          >
-            <label htmlFor="reason">Why are you stopping it?</label>
-            <input id="reason" name="reason" minLength={3} maxLength={500} required autoFocus />
-            <button className="button danger" disabled={busy}>
-              Stop this plan
-            </button>
-            <button type="button" className="plain" onClick={() => setStopping(false)}>
-              Keep it running
-            </button>
-          </form>
-        )}
-      </div>
+        </div>
+      )}
 
-      <div className="scroll">
-        <table className="rows">
-          <caption>What the agent may do</caption>
-          <thead>
-            <tr>
-              <th scope="col">Action</th>
-              <th scope="col">For</th>
-              <th scope="col">Allowed values</th>
-              <th scope="col">From record</th>
-              <th scope="col">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((line) => (
-              <tr key={line.line_id} className={line.uses_left ? "" : "spent"}>
-                <th scope="row">{toolName(line.tool)}</th>
-                <td>{place(line.target)}</td>
-                <td>
-                  {Object.entries(lineValues(line)).map(([field, value]) => (
-                    <span className="value" key={field}>
-                      {field === line.limits.amount_field ? "Up to" : fieldName(field)}{" "}
-                      <b>{fieldValue(field, value, line.limits.currency)}</b>
-                    </span>
+      <div id="plan-panel" className="plan-panel">
+        {shown === "try" && (
+          <Practice id={id} lines={lines} onDone={refresh} onHistory={() => setTab("history")} />
+        )}
+        {shown === "history" && <Log entries={tried} currency={currency} />}
+        {shown === "actions" && (
+          <>
+            <div className="scroll">
+              <table className="rows">
+                <thead>
+                  <tr>
+                    <th scope="col">Action</th>
+                    <th scope="col">For</th>
+                    <th scope="col">Exactly this</th>
+                    {!draft && <th scope="col">Status</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((line) => (
+                    <tr key={line.line_id} className={line.uses_left ? "" : "spent"}>
+                      <th scope="row">{toolName(line.tool)}</th>
+                      <td>{place(line.target)}</td>
+                      <td>
+                        {Object.entries(lineValues(line)).map(([field, value]) => (
+                          <span className="value" key={field}>
+                            {field === line.limits.amount_field && "Up to "}
+                            {fieldValue(field, value, line.limits.currency)}
+                          </span>
+                        ))}
+                      </td>
+                      {!draft && <td>{line.uses_left ? "Not used yet" : "Done"}</td>}
+                    </tr>
                   ))}
-                </td>
-                <td>
-                  {line.provenance[0]
-                    ? `${line.provenance[0].record_system} ${line.provenance[0].record_id}`
-                    : "None"}
-                </td>
-                <td>{line.uses_left ? "Unused" : "Done"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </tbody>
+              </table>
+            </div>
+            {leftOutRecords}
+            <details className="signature">
+              <summary>Signature details</summary>
+              <dl>
+                <div>
+                  <dt>{draft ? "Your signature will cover" : "Fingerprint"}</dt>
+                  <dd className="print">{detail.hash_to_sign ?? order.approval_hash}</dd>
+                </div>
+                <div>
+                  <dt>Built</dt>
+                  <dd>
+                    <When at={order.created_at} /> by {order.created_by}
+                  </dd>
+                </div>
+                {signed && (
+                  <div>
+                    <dt>Checked just now</dt>
+                    <dd>
+                      {detail.signature_verifies
+                        ? "The lines still match the signature"
+                        : "The lines no longer match the signature"}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            </details>
+            {signed && can("signer", "admin") && stop}
+          </>
+        )}
       </div>
-
-      {detail.rejected_records.length > 0 && (
-        <section className="left-out">
-          <h2>Left out</h2>
-          <ul>
-            {detail.rejected_records.map((item) => (
-              <li key={item.record_id}>
-                <b>Record {item.record_id}</b> {leftOut(item.reason)}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {signed && can("admin", "signer", "reviewer") && (
-        <Practice id={id} lines={lines} onDone={refresh} />
-      )}
-      {!draft && <Log entries={log.data?.decisions ?? []} currency={currency} />}
       <Failed error={log.error} />
     </>
   );
@@ -216,16 +243,17 @@ function leftOut(reason: string): string {
 function Log({ entries, currency }: { entries: Timestamped[]; currency?: string }) {
   return (
     <section className="log" aria-live="polite">
-      <h2>What the agent tried</h2>
       {entries.length === 0 ? (
-        <p>Nothing yet. Every call will be written here, with the reason for its answer.</p>
+        <p>
+          No agent has made a call yet. Each one will appear here with the reason for its answer.
+        </p>
       ) : (
         <ol>
           {[...entries].reverse().map((entry) => {
             const { tool, target, args } = parseCall(entry.call);
             return (
               <li key={entry.seq}>
-                <Answer verdict={entry.verdict} />
+                <Verdict verdict={entry.verdict} />
                 <div>
                   <h3>
                     {shortCall(tool, args, currency)}, {place(target)}

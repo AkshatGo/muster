@@ -63,9 +63,7 @@ export function Plans({ session, can }: ViewProps) {
         <div className="slip source" key={source.id}>
           <div>
             <h2>{source.id.replaceAll("_", " ")}</h2>
-            <p>
-              Records from {source.system}. A new plan lists every record that is ready right now.
-            </p>
+            <p>Records from {source.system}. A new plan lists every return that is ready now.</p>
           </div>
           {can("admin", "signer") && (
             <button

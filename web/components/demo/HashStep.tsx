@@ -119,7 +119,7 @@ export function HashStep({ lang }: { lang: Lang }) {
                 {live.card.facts.map((fact) => (
                   <div key={fact.label}>
                     <dt>{fact.label}</dt>
-                    <dd>{fact.value}</dd>
+                    <dd>{/^\d+\.\d\d$/.test(fact.value) ? rupees(fact.value) : fact.value}</dd>
                   </div>
                 ))}
               </dl>

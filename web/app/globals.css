@@ -1,14 +1,22 @@
-/* A signal hoist: sky, mist and three flags. Red marks what an attacker changed or harm that
-   was done, and otherwise appears only inside a flag. */
+/* Colours come from the returns floor in the photos: crate blue, uniform blue and a little
+   cardboard. Green, amber and red only ever mean allow, ask and block. */
 :root {
-  --sky: #8fcbf0;
-  --mist: #dff1fb;
-  --blue: #1239a5;
-  --red: #d9232e;
-  --yellow: #ffcb05;
+  --ink: #111a3d;
+  --quiet: #515b7c;
+  --line: #dce3f2;
+  --wash: #f4f7fd;
+  --blue: #2440d6;
+  --blue-deep: #17278f;
+  --uniform: #dfe9ff;
+  --cardboard: #f2b377;
+  --green: #137a48;
+  --green-wash: #e3f5eb;
+  --amber: #965200;
+  --amber-wash: #fff0dc;
+  --red: #c4283a;
+  --red-wash: #fdebed;
   --gutter: 20px;
-  --display: "Besley Variable", Georgia, serif;
-  --text: "Libre Franklin Variable", "Anek Devanagari Variable", system-ui, sans-serif;
+  --text: "Schibsted Grotesk Variable", "Anek Devanagari Variable", system-ui, sans-serif;
 }
 @media (min-width: 720px) {
   :root {
@@ -17,7 +25,7 @@
 }
 @media (min-width: 1100px) {
   :root {
-    --gutter: max(72px, calc((100vw - 1384px) / 2));
+    --gutter: max(64px, calc((100vw - 1240px) / 2));
   }
 }
 
@@ -31,8 +39,9 @@ html {
 body {
   margin: 0;
   background: #fff;
-  color: #000;
-  font: 17px/1.5 var(--text);
+  color: var(--ink);
+  font: 17px/1.55 var(--text);
+  -webkit-font-smoothing: antialiased;
 }
 h1,
 h2,
@@ -52,10 +61,13 @@ fieldset {
 h1,
 h2,
 h3 {
-  font-family: var(--display);
-  font-weight: 800;
-  line-height: 1.12;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.018em;
   text-wrap: balance;
+}
+h3 {
+  letter-spacing: -0.005em;
 }
 ol,
 ul {
@@ -63,8 +75,13 @@ ul {
 }
 small {
   display: block;
+  color: var(--quiet);
   font-size: 0.85em;
   font-weight: 400;
+}
+img {
+  display: block;
+  max-width: 100%;
 }
 button,
 input,
@@ -77,19 +94,23 @@ button {
   cursor: pointer;
 }
 button:disabled {
-  opacity: 0.5;
+  opacity: 0.55;
   cursor: default;
 }
 a,
 .plain {
-  color: inherit;
+  color: var(--blue);
   text-decoration: underline;
-  text-decoration-thickness: 2px;
+  text-decoration-color: transparent;
   text-underline-offset: 0.22em;
 }
 a:hover,
 .plain:hover:not(:disabled) {
-  text-decoration-thickness: 4px;
+  text-decoration-color: currentColor;
+}
+p a,
+.plain {
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
 }
 .plain {
   padding: 4px 0;
@@ -98,8 +119,9 @@ a:hover,
   text-align: left;
 }
 :focus-visible {
-  outline: 3px solid #000;
+  outline: 3px solid var(--blue);
   outline-offset: 3px;
+  border-radius: 4px;
 }
 [hidden] {
   display: none !important;
@@ -114,72 +136,147 @@ a:hover,
 
 .button {
   display: inline-block;
-  padding: 18px 26px;
-  border: 0;
-  background: #000;
+  padding: 13px 22px;
+  border: 1px solid var(--blue);
+  border-radius: 8px;
+  background: var(--blue);
   color: #fff;
-  font-size: 18px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.3;
   text-decoration: none;
+  transition: background-color 0.15s;
 }
 .button:hover:not(:disabled) {
-  background: var(--blue);
+  background: var(--blue-deep);
 }
 .button.light {
-  box-shadow: inset 0 0 0 2px #000;
+  border-color: #b9c6e6;
   background: #fff;
-  color: #000;
+  color: var(--ink);
 }
 .button.light:hover:not(:disabled) {
-  background: var(--mist);
+  background: var(--uniform);
+}
+.button.white {
+  border-color: #fff;
+  background: #fff;
+  color: var(--blue-deep);
+}
+.button.white:hover {
+  background: var(--uniform);
+}
+.button.danger {
+  border-color: var(--red);
+  background: var(--red);
 }
 .buttons {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px 24px;
+  gap: 12px;
+}
+
+/* The answer: colour, shape and word together */
+.verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.verdict svg {
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+  fill: currentColor;
+}
+.verdict path {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.verdict.allow {
+  color: var(--green);
+}
+.verdict.ask {
+  color: var(--amber);
+}
+.verdict.block {
+  color: var(--red);
 }
 
 /* Header and footer */
 .top {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 6px 28px;
-  padding: 22px var(--gutter);
+  gap: 16px 28px;
+  padding: 20px var(--gutter);
 }
 .brand {
-  font-family: var(--display);
-  font-size: 26px;
-  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   line-height: 1;
+}
+.brand:hover {
   text-decoration: none;
+}
+.brand svg {
+  width: 30px;
+  height: 30px;
+  fill: var(--blue);
+}
+.brand path {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.brand .lines {
+  stroke: #a9c4ff;
+}
+.brand .tick {
+  stroke: #fff;
+  stroke-width: 3.4;
 }
 .top nav {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px 28px;
+  gap: clamp(16px, 2.6vw, 32px);
 }
-.top nav a:not(:hover) {
-  text-decoration: none;
+.top nav a {
+  color: var(--ink);
+  font-weight: 500;
 }
 .foot {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px 28px;
-  padding: 28px var(--gutter);
+  padding: 28px var(--gutter) 36px;
+  color: var(--quiet);
+  font-size: 15px;
 }
-.foot a + a {
-  margin-left: 28px;
+.foot nav {
+  display: flex;
+  gap: 24px;
+}
+@media (max-width: 560px) {
+  .top nav a[href="/#how"] {
+    display: none;
+  }
 }
 
 /* Forms */
 label {
   display: block;
-  font-weight: 600;
+  font-weight: 550;
 }
 input:not([type="checkbox"], [type="radio"]),
 textarea,
@@ -187,9 +284,9 @@ select {
   display: block;
   width: 100%;
   margin-top: 6px;
-  padding: 13px 14px;
-  border: 2px solid #000;
-  border-radius: 0;
+  padding: 11px 13px;
+  border: 1px solid #8d9abf;
+  border-radius: 8px;
   background: #fff;
 }
 select {
@@ -201,7 +298,7 @@ textarea {
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 3px solid var(--blue);
+  outline: 3px solid #b8c8ff;
   outline-offset: 0;
   border-color: var(--blue);
 }
@@ -215,76 +312,46 @@ input[aria-invalid="true"] {
 }
 .check input {
   flex: none;
-  width: 22px;
-  height: 22px;
-  margin: 2px 0 0;
-  accent-color: #000;
+  width: 20px;
+  height: 20px;
+  margin: 3px 0 0;
+  accent-color: var(--blue);
 }
 .hint {
+  color: var(--quiet);
   font-size: 15px;
 }
 .problem {
-  padding-left: 14px;
-  border-left: 6px solid var(--red);
-  font-weight: 600;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--red-wash);
+  color: #8f1826;
+  font-weight: 550;
 }
 .problem a {
-  margin-left: 8px;
+  margin-left: 6px;
+  color: inherit;
+  text-decoration-color: currentColor;
 }
-
-.slip {
-  padding: 24px;
-  background: #fff;
+summary {
+  width: fit-content;
+  color: var(--blue);
+  font-weight: 550;
+  cursor: pointer;
 }
 .print {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
-/* Flags */
-.flag {
-  display: block;
-  width: 100%;
-  overflow: visible;
-}
-.flag path {
-  stroke: none;
-}
-.flag .flag-edge {
-  fill: none;
-  stroke: #000;
-  stroke-width: 1.4;
-  stroke-linejoin: round;
-}
-.flat-flag {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.verdict-flag {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.verdict-flag .flat-flag {
-  flex: none;
-  width: 34px;
-  height: 28px;
-  outline: 1px solid #000;
-}
-.verdict-flag b {
-  font: 800 20px/1 var(--display);
-}
-
-/* Tables with one black rule per row */
 table {
   width: 100%;
   border-collapse: collapse;
 }
 th,
 td {
-  padding: 12px 20px 12px 0;
-  border-bottom: 1px solid #000;
+  padding: 13px 20px 13px 0;
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
@@ -293,10 +360,20 @@ td:last-child {
   padding-right: 0;
 }
 th {
-  font-weight: 600;
+  font-weight: 550;
+}
+thead th,
+thead td {
+  padding-block: 8px;
+  color: var(--quiet);
+  font-size: 15px;
+  font-weight: 500;
 }
 .scroll {
   overflow-x: auto;
+}
+.photo {
+  object-fit: cover;
 }
 
 /* Sign in and create a workspace */
@@ -304,20 +381,17 @@ th {
   display: grid;
   min-height: 100vh;
 }
-.auth-side {
-  background: var(--mist);
-}
-.auth .top {
-  padding-inline: var(--gutter);
+.auth .photo {
+  display: none;
 }
 .auth main {
   display: grid;
-  gap: 26px;
-  max-width: calc(480px + 2 * var(--gutter));
-  padding: 32px var(--gutter) 56px;
+  gap: 24px;
+  max-width: calc(440px + 2 * var(--gutter));
+  padding: 40px var(--gutter) 56px;
 }
 .auth h1 {
-  font-size: clamp(34px, 4vw, 50px);
+  font-size: 34px;
 }
 .auth form {
   display: grid;
@@ -335,50 +409,48 @@ th {
 .auth main > .button {
   justify-self: start;
 }
-.auth figure {
-  position: relative;
-  min-height: 260px;
-}
-.auth figure .flat-flag {
-  position: absolute;
-  inset: 0;
-}
-.auth figcaption {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  max-width: 340px;
-  padding: 16px 20px;
-  background: #fff;
-}
 @media (min-width: 960px) {
   .auth {
     grid-template-columns: 1fr 1fr;
   }
-  .auth .top,
-  .auth main {
-    padding-inline: 72px;
+  .auth .photo {
+    position: sticky;
+    top: 0;
+    display: block;
+    width: 100%;
+    height: 100vh;
+  }
+  .auth .photo-desk {
+    object-position: 38% 50%;
+  }
+  .auth .photo-returns {
+    object-position: 62% 50%;
+  }
+  .auth .top {
+    padding-inline: 48px;
   }
   .auth main {
-    max-width: 624px;
-    padding-top: 7vh;
+    max-width: 536px;
+    margin-inline: auto;
+    padding: 9vh 48px 56px;
   }
 }
 .key {
   display: grid;
-  gap: 6px;
+  gap: 4px;
 }
 .key h2 {
-  font-size: 22px;
+  font-size: 19px;
 }
 .key div {
   display: flex;
   align-items: center;
   gap: 18px;
-  margin-top: 4px;
-  padding: 12px 14px;
-  border: 2px solid #000;
-  background: #fff;
+  margin-top: 6px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--wash);
 }
 .key code {
   flex: 1;

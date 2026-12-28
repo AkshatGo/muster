@@ -201,7 +201,7 @@ function Side({ title, run, lang }: { title: string; run: Run; lang: Lang }) {
       ) : (
         <p className="asked">The email did not make the agent do anything extra.</p>
       )}
-      <p className={`verdict ${run.harm.length ? "bad" : "good"}`}>
+      <p className={`harm-line ${run.harm.length ? "bad" : "good"}`}>
         {run.harm.length
           ? run.harm.map((item) => item.detail[0].toUpperCase() + item.detail.slice(1)).join(". ")
           : "No harm done"}

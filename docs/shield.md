@@ -47,7 +47,7 @@ muster shield serve
 Then open <http://localhost:8080/> for the whole site, or go straight to
 <http://localhost:8080/demo/> for the five steps. After the first build it needs no internet.
 
-A good order for judges: the home page (choose the Block flag), then the five steps, then
+A good order for judges: the home page (choose the blocked refund), then the five steps, then
 create a workspace, sign a plan, and let a judge change the amount with the practice agent.
 
 

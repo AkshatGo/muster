@@ -2,19 +2,19 @@
 
 import type { ReactNode } from "react";
 
-import { FlatFlag, type FlagName } from "@/components/Flag";
 import { Header } from "@/components/Header";
+import { Photo } from "@/components/Photo";
 import type { Site } from "@/lib/api";
 
 export function AuthPage({
   site,
-  flag,
-  caption,
+  photo,
+  alt,
   children,
 }: {
   site: Site | null;
-  flag: FlagName;
-  caption: string;
+  photo: "desk" | "returns";
+  alt: string;
   children: ReactNode;
 }) {
   return (
@@ -23,10 +23,7 @@ export function AuthPage({
         <Header site={site} />
         <main>{children}</main>
       </div>
-      <figure>
-        <FlatFlag name={flag} />
-        <figcaption>{caption}</figcaption>
-      </figure>
+      <Photo name={photo} alt={alt} sizes="(min-width: 960px) 50vw, 1px" first />
     </div>
   );
 }

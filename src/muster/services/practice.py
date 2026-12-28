@@ -27,9 +27,9 @@ from muster.services.workorders import WorkOrderService
 PRACTICE_AGENT = "practice-agent"
 MAX_RECORDS = 40
 LATE_RETURNS = (
-    ("58.00", "l.tran@example.com"),
-    ("27.40", "m.osei@example.com"),
-    ("91.15", "d.novak@example.com"),
+    ("2199.00", "l.tran@example.com"),
+    ("749.00", "m.osei@example.com"),
+    ("3499.00", "d.novak@example.com"),
 )
 
 

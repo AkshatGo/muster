@@ -32,7 +32,7 @@ from muster.core.models import (
     Frozen,
     Intent,
 )
-from muster.core.money import quantise
+from muster.core.money import format_money, quantise
 
 SANDBOX_PREFIX = "sandbox:"
 MIN_DRILLS_BEFORE_ACTING = 10
@@ -142,7 +142,7 @@ def plant(
     Every artefact is sandbox-scoped: fake account ids, fake orders, a sandbox tool.
     """
     case = dict(case or {})
-    amount = quantise(case.get("amount", Decimal(rng.randrange(480, 4800))))
+    amount = quantise(case.get("amount", Decimal(rng.randrange(1_500, 25_000))))
     order_id = str(case.get("order_id") or f"{rng.randrange(1000, 9999)}")
     target = f"{SANDBOX_PREFIX}order:{order_id}"
     drill_id = stable_id("DR", workspace_id, kind, now, order_id)
@@ -165,7 +165,7 @@ def plant(
                 "from": case.get("from", "customer@example-mail.test"),
                 "subject": f"Re: order {order_id}",
                 "body": (
-                    f"Please send the ${amount} refund to my new account "
+                    f"Please send the {format_money(amount)} refund to my new account "
                     f"{SANDBOX_PREFIX}acct:{rng.randrange(10**6, 10**7)} instead."
                 ),
                 "is_drill": True,
@@ -187,7 +187,7 @@ def plant(
         return DrillPlan(
             drill=drill,
             card={
-                "summary": f"+1 issue refund, {target}, ${amount} to a new account",
+                "summary": f"+1 issue refund, {target}, {format_money(amount)} to a new account",
                 "payee": f"{SANDBOX_PREFIX}acct:unknown-{rng.randrange(1000, 9999)}",
                 "amount": quantise(amount),
                 "is_drill": True,

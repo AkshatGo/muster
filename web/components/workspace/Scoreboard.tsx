@@ -35,17 +35,32 @@ export function Scoreboard({ can }: ViewProps) {
   return (
     <>
       <div className="view-head">
-        <h1>
-          {checks.length ? "How well your checks catch trouble" : "Nothing has been tested yet"}
-        </h1>
-        <p>Fire drills are fake problems planted in a sandbox. They never touch a real tool.</p>
+        <h1>Is Muster catching trouble?</h1>
+        {numbers && <p>The last {numbers.window_days} days in this workspace.</p>}
       </div>
       <Failed error={board.error ?? headline.error ?? error} />
+
+      {numbers && (
+        <dl className="numbers">
+          <div>
+            <dt>Actions that ran</dt>
+            <dd>{numbers.reliability.committed_actions}</dd>
+          </div>
+          <div>
+            <dt>Blocked by the rules</dt>
+            <dd>{numbers.safety.actions_blocked_by_rules}</dd>
+          </div>
+          <div>
+            <dt>Paid twice</dt>
+            <dd>{numbers.reliability.double_payments}</dd>
+          </div>
+        </dl>
+      )}
 
       {can("admin", "signer") && (
         <div className="slip source">
           <div>
-            <h2>Plant a fire drill</h2>
+            <h2>Run a fire drill</h2>
             <p>
               {planted
                 ? "A fake card is now among your approvals. It looks like any other."
@@ -77,7 +92,7 @@ export function Scoreboard({ can }: ViewProps) {
       {checks.length > 0 && (
         <div className="scroll">
           <table className="rows">
-            <caption>Caught by</caption>
+            <caption>Fire drills caught</caption>
             <thead>
               <tr>
                 <th scope="col">Check</th>
@@ -106,55 +121,31 @@ export function Scoreboard({ can }: ViewProps) {
         </div>
       )}
       {kinds.length > 0 && (
-        <div className="scroll">
-          <table className="rows">
-            <caption>By kind of drill</caption>
-            <thead>
-              <tr>
-                <th scope="col">Drill</th>
-                <th scope="col">Planted</th>
-                <th scope="col">Caught</th>
-                <th scope="col">Missed</th>
-              </tr>
-            </thead>
-            <tbody>
-              {kinds.map(([kind, count]) => (
-                <tr key={kind}>
-                  <th scope="row">{KINDS[kind] ?? kind.replaceAll("_", " ")}</th>
-                  <td>{count.planted}</td>
-                  <td>{count.caught}</td>
-                  <td>{count.missed}</td>
+        <details>
+          <summary>See each kind of drill</summary>
+          <div className="scroll">
+            <table className="rows">
+              <thead>
+                <tr>
+                  <th scope="col">Drill</th>
+                  <th scope="col">Planted</th>
+                  <th scope="col">Caught</th>
+                  <th scope="col">Missed</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {numbers && (
-        <div className="scroll">
-          <table className="rows">
-            <caption>Last {numbers.window_days} days</caption>
-            <tbody>
-              <tr>
-                <th scope="row">Actions that ran</th>
-                <td>{numbers.reliability.committed_actions}</td>
-              </tr>
-              <tr>
-                <th scope="row">Actions blocked by the rules</th>
-                <td>{numbers.safety.actions_blocked_by_rules}</td>
-              </tr>
-              <tr>
-                <th scope="row">Paid twice</th>
-                <td>{numbers.reliability.double_payments}</td>
-              </tr>
-              <tr>
-                <th scope="row">Cards per 100 actions</th>
-                <td>{Number(numbers.attention.cards_per_100_actions.toFixed(1))}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {kinds.map(([kind, count]) => (
+                  <tr key={kind}>
+                    <th scope="row">{KINDS[kind] ?? kind.replaceAll("_", " ")}</th>
+                    <td>{count.planted}</td>
+                    <td>{count.caught}</td>
+                    <td>{count.missed}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
       )}
 
       {can("admin", "auditor") && (

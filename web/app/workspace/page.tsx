@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { Brand } from "@/components/Brand";
 import { Approvals } from "@/components/workspace/Approvals";
 import { Plan } from "@/components/workspace/Plan";
 import { Plans } from "@/components/workspace/Plans";
@@ -61,31 +61,29 @@ function SignedIn({ session }: { session: Session }) {
   const props = { session, can };
 
   return (
-    <>
-      <header className="desk-top">
-        <Link className="brand" href="/">
-          Muster
-        </Link>
+    <div className="workspace">
+      <header className="desk-side">
+        <Brand />
         <nav aria-label="Workspace">
           {VIEWS.map((item) => {
             const here = view === item.id || (view === "plan" && item.id === "plans");
             return (
               <a key={item.id} href={`#${item.id}`} aria-current={here ? "page" : undefined}>
                 {item.name}
-                {item.id === "approvals" && waiting > 0 && <b> {waiting}</b>}
+                {item.id === "approvals" && waiting > 0 && <b>{waiting}</b>}
               </a>
             );
           })}
         </nav>
-        <p className="who">
-          <span title={session.email}>{session.workspace_name}</span>
+        <div className="who">
+          <p title={session.email}>{session.workspace_name}</p>
           <button
             className="plain"
             onClick={() => api.signOut().finally(() => window.location.assign("/"))}
           >
             Sign out
           </button>
-        </p>
+        </div>
       </header>
       <main className="desk-main">
         {view === "plan" && id ? (
@@ -100,6 +98,6 @@ function SignedIn({ session }: { session: Session }) {
           <Plans {...props} />
         )}
       </main>
-    </>
+    </div>
   );
 }

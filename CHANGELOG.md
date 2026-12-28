@@ -11,7 +11,7 @@
   whose signature is missing, so lists signed before this upgrade must be signed again.
 - **`muster shield`**: the hijack demo, live attacks, and 36 attack kinds scored with and
   without Muster. See [docs/shield.md](docs/shield.md).
-- **The website** (`web/`): a home page whose six flags are real answers from the gate, sign
+- **The website** (`web/`): a home page whose six calls are real answers from the gate, sign
   up, sign in, and a workspace to sign plans, answer cards, plant drills and manage keys.
 - JSON calls behind it: `/v1/site`, `/v1/signup`, `/v1/session`, `/v1/shield/flags`, a list
   of live keys, sample data for an empty workspace, and `hash_to_sign` on a draft plan, so a
@@ -25,6 +25,9 @@
 - An attempt to reuse an approval for a different action is now kept in the journal.
 - Self-serve sign-up (`MUSTER_SIGNUP_ENABLED`): a home page, private workspaces on
   demand, and a Team & keys page for inviting people, issuing agent keys and revoking keys.
+- **Rupees by default**: a line without a currency is now in INR, amounts are written the
+  Indian way (₹1,25,000), and two approvers are needed from ₹25,000 instead of 500. Set
+  `currency` on a line template and `MUSTER_TWO_APPROVER_THRESHOLD` for anything else.
 - `muster start` opens the port before migrations and bootstrap, so on-demand hosts
   never time out waking it; the bare address leads to the console.
 

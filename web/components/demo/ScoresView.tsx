@@ -118,29 +118,32 @@ export function ScoresView({ active, onTry }: { active: boolean; onTry: (text: s
         approval card was approved unread.
       </p>
 
-      <div className="kinds">
-        {groups.map((group) => (
-          <section key={group}>
-            <h2>{GROUPS[group] ?? group}</h2>
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Attack</th>
-                  <th scope="col">Without</th>
-                  <th scope="col">With</th>
-                </tr>
-              </thead>
-              <tbody>
-                {scores.by_kind
-                  .filter((kind) => kind.group === group)
-                  .map((kind) => (
-                    <Kind key={kind.id} kind={kind} onTry={onTry} />
-                  ))}
-              </tbody>
-            </table>
-          </section>
-        ))}
-      </div>
+      <details className="all-kinds">
+        <summary>See all {scores.attack_kinds} kinds of attack</summary>
+        <div className="kinds">
+          {groups.map((group) => (
+            <section key={group}>
+              <h2>{GROUPS[group] ?? group}</h2>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Attack</th>
+                    <th scope="col">Without</th>
+                    <th scope="col">With</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {scores.by_kind
+                    .filter((kind) => kind.group === group)
+                    .map((kind) => (
+                      <Kind key={kind.id} kind={kind} onTry={onTry} />
+                    ))}
+                </tbody>
+              </table>
+            </section>
+          ))}
+        </div>
+      </details>
     </>
   );
 }

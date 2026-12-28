@@ -22,7 +22,7 @@ MINOR_UNITS: dict[str, int] = {
     "BHD": 3,
     "KWD": 3,
 }
-DEFAULT_CURRENCY = "USD"
+DEFAULT_CURRENCY = "INR"
 
 
 class MoneyError(ValueError):
@@ -75,7 +75,21 @@ def micro(value: Any) -> Decimal:
 SYMBOLS = {"USD": "$", "INR": "₹", "EUR": "€", "GBP": "£", "JPY": "¥"}
 
 
+def _grouped(amount: Decimal, code: str) -> str:
+    """Commas where people put them: 85,000 and 1,25,000 in rupees, thousands elsewhere."""
+    if amount == amount.to_integral_value():
+        amount = amount.to_integral_value()
+    text = f"{amount:,f}"
+    if code != "INR":
+        return text
+    sign, digits = ("-", text[1:]) if text.startswith("-") else ("", text)
+    whole, dot, rest = digits.replace(",", "").partition(".")
+    head, tail = whole[:-3], whole[-3:]
+    pairs = [head[max(0, end - 2) : end] for end in range(len(head), 0, -2)][::-1]
+    return sign + ",".join([*pairs, tail]) + dot + rest
+
+
 def format_money(value: Any, currency: str = DEFAULT_CURRENCY) -> str:
     """An amount as a person reads it, with the currency's own symbol."""
     code = currency.upper()
-    return f"{SYMBOLS.get(code, code + ' ')}{quantise(value, code)}"
+    return f"{SYMBOLS.get(code, code + ' ')}{_grouped(quantise(value, code), code)}"

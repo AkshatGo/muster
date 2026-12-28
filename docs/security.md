@@ -7,8 +7,8 @@ cards and the reviewers — not just the agent.
 
 | Threat | Example | Control | Tested by |
 |---|---|---|---|
-| Prompt injection | email asks for $4,800 to a new account | no matching line → blocked, no human needed | `test_attacks_are_refused_without_asking_anyone` |
-| Split payments | ten $480 refunds | no matching lines; running-total backstop | same, plus `test_the_backstop_stops_a_split_that_the_lines_would_allow` |
+| Prompt injection | email asks for ₹85,000 to a new account | no matching line → blocked, no human needed | `test_attacks_are_refused_without_asking_anyone` |
+| Split payments | ten ₹9,000 refunds | no matching lines; running-total backstop | same, plus `test_the_backstop_stops_a_split_that_the_lines_would_allow` |
 | Poisoned records | attacker's email creates a fake return | trusted-record rule: line fields only from system-of-record fields, set by a trusted process | `test_a_record_the_inbox_handler_touched_is_ineligible` |
 | Loopjacking | approve A, B runs | approval bound to a hash of the exact action, rechecked before execution; intent ids bound to their arguments | `test_an_approval_cannot_be_reused_for_a_different_amount` |
 | Card manipulation | attacker-written text misleads the reviewer | record facts first, untrusted text only as a labelled quote; amounts capped by the record | `test_the_card_screen_separates_records_from_quoted_text` |

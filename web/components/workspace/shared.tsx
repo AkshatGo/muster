@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { FlatFlag, VERDICT_FLAG } from "@/components/Flag";
 import { ApiError, type Decision, type Session, type Timed } from "@/lib/api";
-import { ANSWER, when } from "@/lib/calls";
+import { when } from "@/lib/calls";
 
 export interface ViewProps {
   session: Session;
@@ -68,27 +67,20 @@ export function Failed({ error }: { error: ApiError | null }) {
   );
 }
 
-export function Answer({ verdict }: { verdict: string }) {
-  const flag = VERDICT_FLAG[verdict as keyof typeof VERDICT_FLAG];
-  return (
-    <span className="verdict-flag">
-      {flag && <FlatFlag name={flag} />}
-      <b>{ANSWER[verdict] ?? verdict}</b>
-    </span>
-  );
-}
-
 /** Why, exactly as Muster wrote it in the journal. */
 export function Why({ decision }: { decision: Decision }) {
   return (
     <div className="why">
       <p>{decision.rule.text}</p>
       {!decision.allowed && decision.because.length > 0 && (
-        <ul>
-          {decision.because.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
+        <details>
+          <summary>See the evidence</summary>
+          <ul>
+            {decision.because.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );

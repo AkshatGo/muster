@@ -83,9 +83,7 @@ export default function Page() {
 
   return (
     <div className="demo">
-      <div className="sky">
-        <Header site={site} />
-      </div>
+      <Header site={site} />
       <div className="bar">
         <div className="tabs" role="tablist" aria-label="Demo steps">
           {TABS.map((item, index) => (
@@ -148,9 +146,9 @@ export default function Page() {
 
       <footer className="foot">
         <p>
-          The gateway, the signatures and the decisions are the real product. The inbox, files,
-          mailer and payments are mock, and the data is made up. The agent is a simple program that
-          obeys whatever it understands, a worst case and not an AI model.
+          The checks, signatures and decisions are the real product. The inbox, files and payments
+          are mock, the data is made up, and the agent is a script that obeys whatever it reads, not
+          an AI model.
         </p>
       </footer>
     </div>

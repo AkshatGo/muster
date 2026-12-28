@@ -1,6 +1,5 @@
 import "@fontsource-variable/anek-devanagari/standard.css";
-import "@fontsource-variable/besley";
-import "@fontsource-variable/libre-franklin";
+import "@fontsource-variable/schibsted-grotesk";
 import "./globals.css";
 import "./home.css";
 import "./workspace.css";
@@ -15,7 +14,7 @@ export const metadata: Metadata = {
     "Muster stands between your AI agents and your refunds, email and orders. A person approves the plan once, and every call is checked against it before it runs.",
 };
 
-export const viewport: Viewport = { themeColor: "#8fcbf0" };
+export const viewport: Viewport = { themeColor: "#ffffff" };
 
 export default function Layout({ children }: { children: ReactNode }) {
   return (

@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     drills_enabled: bool = True
 
     card_ttl: timedelta = timedelta(minutes=30)
-    two_approver_threshold: Decimal = Decimal("500.00")
+    two_approver_threshold: Decimal = Decimal("25000.00")
     loaded_wage_per_hour: Decimal = Decimal("65.00")
 
     breaker_idle_cycles: int = 4
