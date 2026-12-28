@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 
+import { FlatFlag } from "@/components/Flag";
 import type { ApiError, Decision, Lang } from "@/lib/api";
 
 export function Problem({ error }: { error: ApiError | null }) {
   if (!error) return null;
   return (
     <p className="problem" role="alert">
-      {error.message} {error.status === 401 && <a href="/console/login">Sign in</a>}
+      {error.status === 401 ? "Sign in to run the demo here." : error.message}{" "}
+      {error.status === 401 && <a href="/sign-in/?next=/demo/">Sign in</a>}
     </p>
   );
 }
@@ -14,6 +16,7 @@ export function Problem({ error }: { error: ApiError | null }) {
 export function Stamp({ children, lang }: { children: ReactNode; lang?: Lang }) {
   return (
     <span className="stamp" lang={lang}>
+      <FlatFlag name="N" />
       {children}
     </span>
   );
@@ -30,9 +33,7 @@ export function Reason({ decision, lang }: { decision: Decision; lang: Lang }) {
           ))}
         </ul>
       )}
-      <p>
-        <b>{decision.rule.id}</b> {decision.rule.text}
-      </p>
+      <p>{decision.rule.text}</p>
     </div>
   );
 }

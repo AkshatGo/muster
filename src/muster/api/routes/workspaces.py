@@ -114,7 +114,7 @@ async def create_api_key(
 async def list_api_keys(
     workspace_id: str, runtime: RuntimeDep, principal: PrincipalDep
 ) -> dict[str, Any]:
-    """The live keys: name and role, newest first. Never the keys themselves."""
+    """The live keys: name, role and last use, newest first. Never the keys themselves."""
     principal.require("admin")
     _same_workspace(principal, workspace_id)
     async with runtime.database.read_session(workspace_id) as session:
@@ -126,6 +126,7 @@ async def list_api_keys(
                 "name": key.name,
                 "role": key.role,
                 "created_at": key.created_at.isoformat() if key.created_at else None,
+                "last_used_at": key.last_used_at.isoformat() if key.last_used_at else None,
             }
             for key in keys
         ]

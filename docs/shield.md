@@ -44,17 +44,23 @@ cd ..
 muster shield serve
 ```
 
-Then open <http://localhost:8080/demo/>. After the first build it needs no internet.
+Then open <http://localhost:8080/> for the whole site, or go straight to
+<http://localhost:8080/demo/> for the five steps. After the first build it needs no internet.
+
+A good order for judges: the home page (choose the Block flag), then the five steps, then
+create a workspace, sign a plan, and let a judge change the amount with the practice agent.
+
 
 - **A slide clicker drives it.** Next (Page Down) presses the main button of the step, then
   moves on. The left and right arrow keys move between steps without running anything.
 - **Hash** is live: approve or reject the card, then let a judge name any amount.
 - **Drill** takes any text. On **Scores**, click an attack to load it into Drill.
 - **हिन्दी** switches the reasons and the approval card to Hindi.
-- Restarting clears the scoreboard, so restart before you present.
+- Restarting clears the scoreboard and every workspace, so restart before you present.
 
-`muster shield serve` has no sign-in and listens only on your own machine. A deployed
-Muster serves the same screens at `/demo` behind the normal console sign-in. Live approvals
+`muster shield serve` opens the five steps without signing in and listens only on your own
+machine. A deployed Muster asks people to sign in before the steps run. The home page, sign up
+and sign in are public there too, and sign up follows `MUSTER_SIGNUP_ENABLED`. Live approvals
 are held in one process's memory, so run a single API process for the demo.
 
 ## How the reasons are made
@@ -84,6 +90,11 @@ Sign in as an admin, signer or reviewer. Add `?lang=hi` for Hindi.
 | `POST /v1/shield/approvals` | a new card waiting for a person: `id`, `card`, `decision`, `decisions`, `payments` |
 | `POST /v1/shield/approvals/{id}/{approve,reject}` | the same, once decided |
 | `POST /v1/shield/approvals/{id}:try` `{"amount": "450"}` | the same, plus `attempt` with its `verdict` and `paid_now` |
+| `GET /v1/shield/flags` | public: six calls with the plan, the email, each decision and the journal check, rerun at most every 15 minutes |
+| `GET /v1/site` | public: whether sign-up is open and whether this browser is signed in |
+| `POST /v1/signup`, `POST` and `DELETE /v1/session` | create a workspace, sign in with a person's key, sign out |
+| `POST /v1/work-orders/{id}:practice` `{"tool", "target", "arguments", "email"}` | the gate's answer to a call you made up, on sample data |
+| `POST /v1/work-orders/{id}:practice-late-return` | a return scanned after signing, which raises a card |
 | `GET /v1/shield/rules` | every rule in English and Hindi |
 | `GET /v1/drills/scoreboard` | catch rates and `by_kind` counts |
 | `GET /v1/tasks/{id}/decisions` | each decision with `verdict`, `call`, `because`, `rule`, `outcome` |

@@ -436,6 +436,7 @@ def shield_serve(
     open_browser: bool = typer.Option(True, "--open/--no-open", help="Open the browser."),
 ) -> None:
     """The whole site in a browser: one process, no network, forgotten when it stops."""
+    import tempfile
     import threading
     import webbrowser
 
@@ -446,7 +447,8 @@ def shield_serve(
     from muster.shield.range import WORKSPACE, ensure_workspace
 
     configure(level="ERROR", json_output=False, force=True)
-    runtime = demo_runtime(website=True)
+    scratch = tempfile.TemporaryDirectory(prefix="muster-")
+    runtime = demo_runtime(website=Path(scratch.name))
     web_dir = runtime.settings.web_dir
     if web_dir is None or not (web_dir / "index.html").is_file():
         console.print(
@@ -471,6 +473,7 @@ def shield_serve(
             await server.serve()
         finally:
             await runtime.aclose()
+            scratch.cleanup()
 
     shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host  # noqa: S104
     url = f"http://{shown}:{port}/"

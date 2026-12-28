@@ -1,7 +1,7 @@
 # The hackathon demo on a laptop: one container, no database to set up, no sign-in.
 #
 #   docker compose -f deploy/docker-compose.demo.yml up --build
-#   open http://localhost:8080/demo/
+#   open http://localhost:8080/
 #
 # Everything lives in memory, so a restart clears the scoreboard. It needs no network once
 # built. There is no sign-in, so the port is only published to this machine.

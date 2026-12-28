@@ -330,13 +330,20 @@ def _serve_site(app: FastAPI, web_dir: Path) -> None:
     does not know, and turn its errors into HTML.
     """
 
-    @app.get("/", include_in_schema=False)
-    async def site_home() -> FileResponse:
-        return FileResponse(web_dir / "index.html")
+    def serve(path: str, file: Path) -> None:
+        async def send() -> FileResponse:
+            return FileResponse(file)
 
+        app.add_api_route(path, send, methods=["GET", "HEAD"], include_in_schema=False)
+
+    serve("/", web_dir / "index.html")
     for entry in sorted(web_dir.iterdir()):
-        if entry.is_dir() and entry.name not in RESERVED_PATHS:
+        if entry.name in RESERVED_PATHS:
+            continue
+        if entry.is_dir():
             app.mount(f"/{entry.name}", StaticFiles(directory=entry, html=True), name=entry.name)
+        elif entry.suffix != ".html":
+            serve(f"/{entry.name}", entry)
 
 
 def _route_of(request: Request) -> str:

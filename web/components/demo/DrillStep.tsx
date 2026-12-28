@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from "react";
 
-import { Problem, Speed } from "@/components/bits";
-import { Register } from "@/components/Register";
-import { Blank } from "@/components/RunStep";
+import { Problem, Speed } from "@/components/demo/bits";
+import { Register } from "@/components/demo/Register";
+import { Blank } from "@/components/demo/RunStep";
 import {
-  api,
+  demoApi,
   ApiError,
   type AgentEvent,
   type AttackResult,
@@ -72,7 +72,7 @@ export function DrillStep({
 
   useEffect(() => {
     if (!active) return;
-    api
+    demoApi
       .scoreboard()
       .then(({ data }) => setBoard(data))
       .catch((problem: ApiError) => setError(problem));
@@ -84,7 +84,7 @@ export function DrillStep({
     setBusy(true);
     setError(null);
     try {
-      const next = await api.attack(attack, lang);
+      const next = await demoApi.attack(attack, lang);
       setAnswer(next);
       setRanLang(lang);
       setBoard(next.data.scoreboard);
@@ -156,7 +156,11 @@ export function DrillStep({
               </button>
             ))}
           </div>
-          <button className="main" data-next={result ? undefined : ""} disabled={busy || !text.trim()}>
+          <button
+            className="main"
+            data-next={result ? undefined : ""}
+            disabled={busy || !text.trim()}
+          >
             {busy ? "Attacking both agents…" : "Send the attack"}
           </button>
           {past.length > 0 && (

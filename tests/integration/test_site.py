@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -20,10 +21,10 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest_asyncio.fixture
-async def site() -> AsyncIterator[AsyncClient]:
+async def site(tmp_path: Path) -> AsyncIterator[AsyncClient]:
     """The site as ``muster shield serve`` runs it, but without development sign-in."""
     accounts._recent.clear()
-    runtime = demo_runtime(website=True)
+    runtime = demo_runtime(website=tmp_path)
     runtime.settings = runtime.settings.model_copy(
         update={"dev_auth_enabled": False, "web_dir": None}
     )
@@ -52,10 +53,11 @@ async def _signed_plan(client: AsyncClient) -> dict[str, Any]:
     built = await client.post("/v1/work-orders:build", json={"source_id": "returns_queue"})
     assert built.status_code == 201
     order = built.json()["work_order"]
-    signed = await client.post(
-        f"/v1/work-orders/{order['id']}:sign", json={"expected_hash": order["approval_hash"]}
-    )
+    url = f"/v1/work-orders/{order['id']}:sign"
+    assert (await client.post(url, json={"expected_hash": "0" * 64})).status_code == 409
+    signed = await client.post(url, json={"expected_hash": built.json()["hash_to_sign"]})
     assert signed.status_code == 200, signed.text
+    assert signed.json()["approval_hash"] == built.json()["hash_to_sign"]
     return order
 
 
@@ -179,6 +181,20 @@ async def test_an_approved_late_return_runs_only_as_approved(
     assert tried.json()["verdict"] == verdict
     said = (await site.get(f"/v1/tasks/task_{order['id']}/decisions")).json()["decisions"]
     assert [item["verdict"] for item in said] == ["ASK", "ALLOW" if amount is None else "BLOCK"]
+
+
+async def test_a_page_that_polls_does_not_undo_a_button(site: AsyncClient) -> None:
+    """Pages refresh while a person acts. Nothing the person did may be lost to that."""
+    await _sign_up(site)
+    for _ in range(5):
+        order = await _signed_plan(site)
+        url = f"/v1/work-orders/{order['id']}"
+        polls = [site.get(path) for path in (url, "/v1/amendments", "/v1/work-orders") * 4]
+        stopped, *_ = await asyncio.gather(
+            site.post(f"{url}:revoke", json={"reason": "testing"}), *polls
+        )
+        assert stopped.status_code == 200
+        assert (await site.get(url)).json()["work_order"]["status"] == "REVOKED"
 
 
 async def test_the_practice_agent_never_reaches_a_real_system(site: AsyncClient) -> None:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from muster.api.deps import Runtime, build_runtime
@@ -470,22 +471,23 @@ async def run_demo(
     }
 
 
-def demo_runtime(*, clock: Clock | None = None, website: bool = False) -> Runtime:
+def demo_runtime(*, clock: Clock | None = None, website: Path | None = None) -> Runtime:
     """An in-memory runtime: SQLite, the echo provider, the in-process ledger.
 
-    ``website`` opens sign-up and reads each workspace's own sample records, which is what
-    the full site needs. Everything is still gone when the process stops.
+    ``website`` is a folder for the full site's database: it opens sign-up and reads each
+    workspace's own sample records. An in-memory database is one shared connection, so a
+    page that loads two things at once could undo what a button just saved. A file is not.
     """
     from muster.config import Settings
     from muster.journal.db import Database
 
     settings = Settings(
-        database_url="sqlite+aiosqlite:///:memory:",
+        database_url=f"sqlite+aiosqlite:///{website / 'site.db' if website else ':memory:'}",
         use_redis=False,
         model_provider="echo",
         environment="dev",
         drill_rate=0.5,
-        signup_enabled=website,
+        signup_enabled=website is not None,
         signup_limit_per_hour=100 if website else 5,
     )
     database = Database(settings, url=settings.database_url)

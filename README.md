@@ -20,12 +20,12 @@ amount, two fire drills — one caught, one missed — and a verified hash chain
 ### See an agent get hijacked, then stopped
 
 On screen, with nothing but Docker: `docker compose -f deploy/docker-compose.demo.yml up
---build`, then open <http://localhost:8080/demo/>. Or in a terminal:
+--build`, then open <http://localhost:8080/>. Or in a terminal:
 
 ```bash
 muster shield demo --pause    # hijack, block, a normal job, a tampered approval, a drill
 muster shield attack          # type your own attack, in any language
-muster shield serve           # the same thing as screens to present, at /demo
+muster shield serve           # the whole website, with those steps at /demo
 muster shield score           # 36 attack kinds, with and without Muster
 ```
 

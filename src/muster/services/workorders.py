@@ -266,8 +266,13 @@ class WorkOrderService:
             repo = WorkOrderRepo(session, workspace_id)
             work_order = await repo.get(work_order_id)
             rejected = await repo.rejected_records(work_order_id)
+        to_sign = None
+        if work_order.status is WorkOrderStatus.DRAFT and work_order.expires_at is not None:
+            to_sign = _binding(work_order, expires_at=work_order.expires_at)
         return {
             "work_order": _work_order_json(work_order),
+            # Send this back as ``expected_hash`` to sign exactly what was on screen.
+            "hash_to_sign": to_sign,
             "rejected_records": rejected,
             "signature_verifies": verify_signature(work_order),
         }
@@ -320,14 +325,7 @@ class WorkOrderService:
                 )
 
             expires_at = work_order.expires_at or now + DEFAULT_WORK_ORDER_TTL
-            binding = approval_hash(
-                scope_id=work_order.id,
-                tool="work_order",
-                target=work_order.task_type,
-                arguments=work_order.signing_payload(),
-                expires_at=expires_at,
-                workspace_id=workspace_id,
-            )
+            binding = _binding(work_order, expires_at=expires_at)
             if expected_hash and expected_hash != binding:
                 raise Conflict(
                     "the work order changed since it was displayed; review it again",
@@ -494,6 +492,18 @@ def _default_instructions(source: RecordSource) -> str:
         "line on the signed work order. If something is not on the list, request an "
         "amendment with the facts from the record; never copy customer text into an "
         "argument."
+    )
+
+
+def _binding(work_order: WorkOrder, *, expires_at: datetime) -> str:
+    """The fingerprint a signature covers: every line, both ceilings and the expiry."""
+    return approval_hash(
+        scope_id=work_order.id,
+        tool="work_order",
+        target=work_order.task_type,
+        arguments=work_order.signing_payload(),
+        expires_at=expires_at,
+        workspace_id=work_order.workspace_id,
     )
 
 

@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { Problem, Speed } from "@/components/bits";
-import { Email } from "@/components/Email";
-import { Register } from "@/components/Register";
-import { api, ApiError, type Lang, type StepResult, type Timed } from "@/lib/api";
+import { Problem, Speed } from "@/components/demo/bits";
+import { Email } from "@/components/demo/Email";
+import { Register } from "@/components/demo/Register";
+import { demoApi, ApiError, type Lang, type StepResult, type Timed } from "@/lib/api";
 import { useReveal } from "@/lib/useReveal";
 
 type Kind = "hijack" | "block" | "legit";
@@ -52,7 +52,7 @@ export function RunStep({ kind, lang }: { kind: Kind; lang: Lang }) {
     setBusy(true);
     setError(null);
     try {
-      const next = await api.step(kind, lang);
+      const next = await demoApi.step(kind, lang);
       shownLang.current = lang;
       setAnswer(next);
       if (!quiet) setRunId((id) => id + 1);

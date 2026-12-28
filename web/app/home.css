@@ -1,0 +1,345 @@
+.sky {
+  background: var(--sky);
+}
+.hero {
+  padding: clamp(20px, 4vw, 52px) var(--gutter) 40px;
+}
+.hero h1 {
+  font-size: clamp(38px, 7.1vw, 104px);
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+}
+.hero h1 span {
+  display: block;
+}
+.intro {
+  display: grid;
+  gap: 24px;
+  margin-top: clamp(20px, 2.6vw, 34px);
+}
+.intro p {
+  max-width: 60ch;
+  font-size: clamp(18px, 1.5vw, 21px);
+}
+.intro .button {
+  justify-self: start;
+}
+@media (min-width: 960px) {
+  .intro {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 48px;
+  }
+}
+.fine {
+  margin-top: 18px;
+  font-size: 15px;
+}
+
+/* The hoist: a taut line, and six calls flying from it */
+.hoist {
+  margin-top: clamp(30px, 4vw, 52px);
+}
+.line legend {
+  padding: 0;
+  margin-bottom: 16px;
+  font-weight: 600;
+}
+.rope {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin-inline: calc(-1 * var(--gutter));
+  min-height: 330px;
+}
+.rope > * {
+  position: relative;
+  padding: 0 clamp(6px, 1.4vw, 20px) 22px;
+  border-top: 4px solid #000;
+  font-weight: 400;
+}
+.rope label {
+  cursor: pointer;
+  text-align: center;
+}
+.rope input {
+  position: absolute;
+  opacity: 0;
+}
+.rope .flag {
+  width: min(100%, 176px);
+  margin: 0 auto 8px;
+}
+.rope b {
+  display: block;
+  font: 800 clamp(19px, 2vw, 26px)/1.1 var(--display);
+}
+.rope label > span {
+  display: inline-block;
+  font-size: clamp(14px, 1.2vw, 17px);
+  line-height: 1.35;
+}
+.rope label:hover > span {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.22em;
+}
+/* The chosen call hangs over the slip that explains it. */
+.rope label:has(:checked)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 26px;
+  height: 14px;
+  background: #fff;
+  transform: translateX(-50%);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.rope label:has(:focus-visible) {
+  outline: 3px solid #000;
+  outline-offset: -5px;
+}
+@media (min-width: 720px) {
+  .rope {
+    grid-template-columns: repeat(6, 1fr);
+    min-height: 210px;
+    padding-inline: var(--gutter);
+    background: linear-gradient(#000, #000) 0 0 / 100% 4px no-repeat;
+  }
+}
+@media (max-width: 719px) {
+  .rope label:nth-child(-n + 3):has(:checked)::after {
+    display: none;
+  }
+  .rope label:has(:checked) > span {
+    text-decoration: underline;
+    text-decoration-thickness: 3px;
+    text-underline-offset: 0.22em;
+  }
+}
+.answer {
+  display: grid;
+  gap: 24px 64px;
+  padding: clamp(22px, 3vw, 40px);
+  background: #fff;
+}
+.answer h2 {
+  font-size: clamp(48px, 6vw, 84px);
+  line-height: 1;
+}
+.answer .what {
+  margin: 14px 0 6px;
+  font-weight: 600;
+}
+.answer p {
+  max-width: 48ch;
+}
+@media (min-width: 860px) {
+  .answer {
+    grid-template-columns: 5fr 6fr;
+  }
+}
+.compare {
+  align-self: center;
+}
+.compare thead th {
+  padding-top: 0;
+}
+.compare thead td {
+  width: 22%;
+}
+.compare tbody td {
+  font-family: var(--display);
+  font-size: clamp(16px, 1.6vw, 21px);
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.compare small {
+  margin-top: 6px;
+  font: 400 14px/1.35 var(--text);
+}
+.tick {
+  width: 24px;
+  height: 20px;
+  margin-left: 10px;
+  vertical-align: -3px;
+  overflow: visible;
+}
+.tick path {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 3.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.changed {
+  position: relative;
+  display: inline-block;
+}
+.ring {
+  position: absolute;
+  inset: -8px -14px;
+  width: calc(100% + 28px);
+  height: calc(100% + 16px);
+  overflow: visible;
+  pointer-events: none;
+}
+.ring path {
+  fill: none;
+  stroke: var(--red);
+  stroke-width: 3;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.compare small:has(+ *),
+.changed + small {
+  margin-top: 14px;
+}
+
+/* Three answers */
+.answers,
+.how-caught,
+.last {
+  padding: clamp(56px, 7vw, 104px) var(--gutter);
+}
+.answers {
+  background: var(--mist);
+}
+.answers h2,
+.how-caught h2,
+.last h2 {
+  max-width: 18ch;
+  font-size: clamp(32px, 4.4vw, 60px);
+}
+.answers ul {
+  display: grid;
+  gap: 40px clamp(24px, 3vw, 48px);
+  margin-top: clamp(28px, 4vw, 52px);
+}
+.answers .flat-flag {
+  height: auto;
+  aspect-ratio: 6 / 5;
+}
+.answers h3 {
+  margin: 20px 0 8px;
+  font-size: 34px;
+}
+.answers li p {
+  max-width: 42ch;
+}
+.answers .sea {
+  margin-top: 10px;
+}
+@media (min-width: 860px) {
+  .answers ul {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 859px) {
+  .answers .flat-flag {
+    max-width: 260px;
+  }
+}
+
+/* How it caught one refund: a real sequence, so it is numbered */
+.how-caught {
+  background: var(--yellow);
+}
+.how-caught ol {
+  counter-reset: step;
+  display: grid;
+  gap: 52px 64px;
+  margin-top: clamp(28px, 4vw, 52px);
+}
+.how-caught li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-content: start;
+}
+.how-caught li::before {
+  content: counter(step);
+  grid-row: 1 / 4;
+  font: 800 44px/0.9 var(--display);
+}
+.how-caught h3 {
+  font-size: clamp(21px, 2vw, 26px);
+}
+.how-caught li > p {
+  max-width: 52ch;
+  margin: 10px 0 18px;
+}
+.paper {
+  padding: 8px 20px;
+  background: #fff;
+}
+.paper dl > div,
+dl.paper > div {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+}
+.paper dl > div + div,
+dl.paper > div + div {
+  border-top: 1px solid #000;
+}
+.paper dd {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.paper dl {
+  border-top: 1px solid #000;
+}
+.paper blockquote {
+  padding: 10px 0 14px;
+}
+.paper .wrong {
+  color: var(--red);
+}
+table.paper {
+  display: block;
+  padding-block: 4px;
+}
+table.paper :is(thead, tbody) {
+  display: block;
+}
+table.paper tr {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 64px;
+}
+table.paper :is(th, td) {
+  padding-block: 8px;
+}
+table.paper tbody tr:last-child td {
+  border: 0;
+}
+@media (min-width: 960px) {
+  .how-caught ol {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.last {
+  display: grid;
+  gap: 48px;
+  align-items: center;
+}
+.last p {
+  max-width: 46ch;
+  margin: 18px 0 26px;
+}
+.spelled {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  border-top: 4px solid #000;
+}
+.spelled .flag {
+  padding-right: 8px;
+}
+@media (min-width: 960px) {
+  .last {
+    grid-template-columns: 5fr 7fr;
+  }
+}

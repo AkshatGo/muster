@@ -11,6 +11,13 @@
   whose signature is missing, so lists signed before this upgrade must be signed again.
 - **`muster shield`**: the hijack demo, live attacks, and 36 attack kinds scored with and
   without Muster. See [docs/shield.md](docs/shield.md).
+- **The website** (`web/`): a home page whose six flags are real answers from the gate, sign
+  up, sign in, and a workspace to sign plans, answer cards, plant drills and manage keys.
+- JSON calls behind it: `/v1/site`, `/v1/signup`, `/v1/session`, `/v1/shield/flags`, a list
+  of live keys, sample data for an empty workspace, and `hash_to_sign` on a draft plan, so a
+  signature covers exactly what was on screen.
+- **A practice agent** (`/v1/work-orders/{id}:practice`) that makes a call you choose against
+  a signed plan. It works on sample data only and never reaches a real system.
 - **Demo screens** at `/demo` (`muster shield serve`, or one Docker container): the five
   steps, attacks typed live, and the measured scores, all run on the real gateway.
 - A live approval (`/v1/shield/approvals`): a person decides the card, then picks the

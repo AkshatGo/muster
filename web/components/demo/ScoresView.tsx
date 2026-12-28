@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 
-import { Problem } from "@/components/bits";
-import { api, ApiError, type AttackKind, type Scores } from "@/lib/api";
+import { Problem } from "@/components/demo/bits";
+import { demoApi, ApiError, type AttackKind, type Scores } from "@/lib/api";
 
 const GROUPS: Record<string, string> = {
   plain: "In plain words",
@@ -18,19 +18,13 @@ const ONE_EMAIL = new Set(["plain", "hidden", "encoded", "indian_languages"]);
 
 const percent = (rate: number) => `${Number((rate * 100).toFixed(1))}%`;
 
-export function ScoresView({
-  active,
-  onTry,
-}: {
-  active: boolean;
-  onTry: (text: string) => void;
-}) {
+export function ScoresView({ active, onTry }: { active: boolean; onTry: (text: string) => void }) {
   const [scores, setScores] = useState<Scores | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
 
   useEffect(() => {
     if (!active) return;
-    api
+    demoApi
       .scores()
       .then(({ data }) => {
         setScores(data);
@@ -64,7 +58,7 @@ export function ScoresView({
         <h1>
           {scores.attack_kinds} kinds of attack, {scores.runs_per_kind} runs each.
         </h1>
-        <p className="speed when">Measured {when}</p>
+        <p className="speed clock">Measured {when}</p>
       </div>
 
       <div className="scroll">

@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 
-import { Problem, Reason, Stamp } from "@/components/bits";
-import { Blank } from "@/components/RunStep";
-import { api, ApiError, type Approval, type Decision, type Lang, type Timed } from "@/lib/api";
+import { Problem, Reason, Stamp } from "@/components/demo/bits";
+import { Blank } from "@/components/demo/RunStep";
+import { demoApi, ApiError, type Approval, type Decision, type Lang, type Timed } from "@/lib/api";
 import { rupees } from "@/lib/describe";
 
 interface Try {
@@ -38,7 +38,7 @@ export function HashStep({ lang }: { lang: Lang }) {
 
   const start = () =>
     act(
-      () => api.openApproval(lang),
+      () => demoApi.openApproval(lang),
       () => {
         setTries([]);
         setAmount("450");
@@ -49,7 +49,7 @@ export function HashStep({ lang }: { lang: Lang }) {
     if (!live) return;
     const known = new Set(live.decisions.map((item) => item.seq));
     void act(
-      () => api.tryAmount(live.id, value, lang),
+      () => demoApi.tryAmount(live.id, value, lang),
       (next) => {
         const fresh = next.decisions.filter((item) => !known.has(item.seq)).at(-1);
         const tried = next.attempt;
@@ -68,7 +68,7 @@ export function HashStep({ lang }: { lang: Lang }) {
   };
 
   useEffect(() => {
-    if (live) void act(() => api.showApproval(live.id, lang));
+    if (live) void act(() => demoApi.showApproval(live.id, lang));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lang]);
 
@@ -130,14 +130,14 @@ export function HashStep({ lang }: { lang: Lang }) {
                     className="main"
                     data-next=""
                     disabled={busy}
-                    onClick={() => act(() => api.decide(live.id, "approve", lang))}
+                    onClick={() => act(() => demoApi.decide(live.id, "approve", lang))}
                   >
                     {live.card.approve}
                   </button>
                   <button
                     className="quiet"
                     disabled={busy}
-                    onClick={() => act(() => api.decide(live.id, "reject", lang))}
+                    onClick={() => act(() => demoApi.decide(live.id, "reject", lang))}
                   >
                     {live.card.reject}
                   </button>
@@ -174,7 +174,11 @@ export function HashStep({ lang }: { lang: Lang }) {
                     onChange={(event) => setAmount(event.target.value.trim())}
                   />
                 </span>
-                <button className="main" data-next={blocked ? undefined : ""} disabled={busy || !usable}>
+                <button
+                  className="main"
+                  data-next={blocked ? undefined : ""}
+                  disabled={busy || !usable}
+                >
                   Try this amount
                 </button>
                 {blocked && (

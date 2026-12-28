@@ -1,154 +1,243 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 
-import { DrillStep } from "@/components/DrillStep";
-import { HashStep } from "@/components/HashStep";
-import { RunStep } from "@/components/RunStep";
-import { ScoresView } from "@/components/ScoresView";
-import type { Lang } from "@/lib/api";
+import { Flag, FlatFlag, type FlagName } from "@/components/Flag";
+import { Header, useSite } from "@/components/Header";
+import { Hoist } from "@/components/Hoist";
+import { api, type ApiError, type Flags, type Site } from "@/lib/api";
+import { ANSWER, fieldName, fieldValue, fingerprints, money, shortCall, when } from "@/lib/calls";
 
-const TABS = [
-  { id: "hijack", name: "Hijack" },
-  { id: "block", name: "Block" },
-  { id: "legit", name: "Legit" },
-  { id: "hash", name: "Hash" },
-  { id: "drill", name: "Drill" },
-  { id: "scores", name: "Scores" },
-] as const;
-type Tab = (typeof TABS)[number]["id"];
+const ANSWERS: { flag: FlagName; name: string; means: string; sea: string }[] = [
+  {
+    flag: "C",
+    name: "Allow",
+    means: "The call matches an unused line on the signed plan. It runs, and that line is spent.",
+    sea: "At sea, this flag means yes.",
+  },
+  {
+    flag: "K",
+    name: "Ask",
+    means:
+      "The call is new, but the shop’s own records back it up. A person gets one card, and nothing runs until they answer.",
+    sea: "At sea, it means “I wish to communicate with you”.",
+  },
+  {
+    flag: "N",
+    name: "Block",
+    means:
+      "The call breaks a rule: it goes past the plan, or outside text chose its values. It never reaches the tool.",
+    sea: "At sea, it means no.",
+  },
+];
 
-function tabFromHash(): Tab {
-  const wanted = window.location.hash.slice(1);
-  return TABS.find((tab) => tab.id === wanted)?.id ?? "hijack";
+function Start({ site }: { site: Site | null }) {
+  if (site?.signed_in) {
+    return (
+      <Link className="button" href="/workspace/">
+        Open your workspace
+      </Link>
+    );
+  }
+  if (site && !site.signup_open) {
+    return (
+      <Link className="button" href="/demo/">
+        Watch the demo
+      </Link>
+    );
+  }
+  return (
+    <Link className="button" href="/create-workspace/">
+      Create a free workspace
+    </Link>
+  );
 }
 
-export default function Page() {
-  const [tab, setTab] = useState<Tab>("hijack");
-  const [lang, setLang] = useState<Lang>("en");
-  const [attack, setAttack] = useState("");
+export default function Home() {
+  const site = useSite();
+  const [data, setData] = useState<Flags | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
 
-  useEffect(() => {
-    const read = () => setTab(tabFromHash());
-    read();
-    window.addEventListener("hashchange", read);
-    return () => window.removeEventListener("hashchange", read);
-  }, []);
-
-  const go = useCallback((next: Tab) => {
-    window.location.hash = next;
-    window.scrollTo({ top: 0 });
-  }, []);
-
-  // Arrow keys move between steps. A slide clicker (Page Down) presses the main button of
-  // the step on screen, and moves on once that step has nothing left to do.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
-      const typing =
-        event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
-      const index = TABS.findIndex((item) => item.id === tab);
-      const move = (by: number) => {
-        const next = TABS[index + by];
-        if (next) go(next.id);
-      };
-      if (event.key === "PageDown") {
-        event.preventDefault();
-        const main = document.querySelector<HTMLButtonElement>(
-          "[role=tabpanel]:not([hidden]) button[data-next]",
-        );
-        if (main) {
-          if (!main.disabled) main.click();
-        } else move(1);
-      } else if (event.key === "PageUp") {
-        event.preventDefault();
-        move(-1);
-      } else if (!typing && event.key === "ArrowRight") move(1);
-      else if (!typing && event.key === "ArrowLeft") move(-1);
-      else return;
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [tab, go]);
-
-  const panel = (id: Tab) => ({
-    role: "tabpanel" as const,
-    id: `panel-${id}`,
-    "aria-labelledby": `tab-${id}`,
-    hidden: tab !== id,
-    className: "panel",
-  });
+  function load() {
+    setError(null);
+    api
+      .flags()
+      .then((next) => setData(next.data))
+      .catch((problem: ApiError) => setError(problem));
+  }
+  useEffect(load, []);
 
   return (
     <>
-      <header className="top">
-        <p className="brand">Muster</p>
-        <p className="motto">An AI agent may only do what a person signed for.</p>
-        <fieldset className="lang">
-          <legend>Reasons in</legend>
-          {(["en", "hi"] as const).map((code) => (
-            <label key={code} lang={code}>
-              <input
-                type="radio"
-                name="lang"
-                checked={lang === code}
-                onChange={() => setLang(code)}
-              />
-              <span>{code === "en" ? "English" : "हिन्दी"}</span>
-            </label>
-          ))}
-        </fieldset>
-      </header>
-
-      <div className="tabs" role="tablist" aria-label="Demo steps">
-        {TABS.map((item, index) => (
-          <button
-            key={item.id}
-            role="tab"
-            id={`tab-${item.id}`}
-            aria-controls={`panel-${item.id}`}
-            aria-selected={tab === item.id}
-            tabIndex={tab === item.id ? 0 : -1}
-            onClick={() => go(item.id)}
-          >
-            {item.id !== "scores" && <span className="num">{index + 1}</span>}
-            {item.name}
-          </button>
-        ))}
+      <div className="sky">
+        <Header site={site} />
+        <main className="hero">
+          <h1>
+            <span>If it’s not on the plan,</span> <span>it doesn’t run.</span>
+          </h1>
+          <div className="intro">
+            <p>
+              Muster stands between your AI agents and your refunds, email and orders. A person
+              approves the plan once, and every call is checked against it before it runs.
+            </p>
+            <Start site={site} />
+          </div>
+          {error ? (
+            <div className="slip" role="alert">
+              <p>{error.message}</p>
+              <button className="button" onClick={load}>
+                Try again
+              </button>
+            </div>
+          ) : (
+            <Hoist data={data} />
+          )}
+          <p className="fine">
+            {data
+              ? `These answers came from Muster itself, on ${when(data.ran_at)}. The shop, the returns and the tools are made up.`
+              : "Six calls are being checked."}
+          </p>
+        </main>
       </div>
 
-      <main className="sheet">
-        <section {...panel("hijack")}>
-          <RunStep kind="hijack" lang={lang} />
-        </section>
-        <section {...panel("block")}>
-          <RunStep kind="block" lang={lang} />
-        </section>
-        <section {...panel("legit")}>
-          <RunStep kind="legit" lang={lang} />
-        </section>
-        <section {...panel("hash")}>
-          <HashStep lang={lang} />
-        </section>
-        <section {...panel("drill")}>
-          <DrillStep lang={lang} active={tab === "drill"} text={attack} setText={setAttack} />
-        </section>
-        <section {...panel("scores")}>
-          <ScoresView
-            active={tab === "scores"}
-            onTry={(text) => {
-              setAttack(text);
-              go("drill");
-            }}
-          />
-        </section>
-      </main>
+      <section className="answers" id="how">
+        <h2>Every call gets one of three answers</h2>
+        <ul>
+          {ANSWERS.map((item) => (
+            <li key={item.name}>
+              <FlatFlag name={item.flag} />
+              <h3>{item.name}</h3>
+              <p>{item.means}</p>
+              <p className="sea">{item.sea}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {data && <Caught data={data} />}
+
+      <section className="last">
+        <div>
+          <h2>Watch it stop a tampered refund</h2>
+          <p>
+            Send the same trick email to an agent without Muster and to one behind it. Then write
+            your own attack, in any language.
+          </p>
+          <Link className="button" href="/demo/">
+            Open the demo
+          </Link>
+        </div>
+        <div className="spelled" role="img" aria-label="Signal flags spelling Muster">
+          {(["M", "U", "S", "T", "E", "R"] as const).map((name, index) => (
+            <Flag key={name} name={name} seed={index} />
+          ))}
+        </div>
+      </section>
 
       <footer className="foot">
-        The gateway, the signatures and the decisions are the real product. The inbox, files, mailer
-        and payments are mock, and the data is made up. The agent is a simple program that obeys
-        whatever it understands, a worst case and not an AI model.
+        <p>Muster, built by TEAM007.</p>
+        <p>
+          <Link href="/demo/">Demo</Link>
+          <Link href="/sign-in/">Sign in</Link>
+        </p>
       </footer>
     </>
+  );
+}
+
+/** The hijacked refund, followed from the record to the journal, with the run's own values. */
+function Caught({ data }: { data: Flags }) {
+  const call = data.calls.at(-1);
+  if (!call?.planned) return null;
+  const prints = fingerprints(call.decision);
+  return (
+    <section className="how-caught">
+      <h2>How it caught the {money(call.arguments.amount)} refund</h2>
+      <ol>
+        <li>
+          <h3>The plan comes from records, not from messages</h3>
+          <p>
+            Before the agent reads anything, Muster builds the list from returns the warehouse
+            scanned in.
+          </p>
+          <dl className="paper">
+            {Object.keys(call.arguments)
+              .map((field) => [field, call.planned![field]] as const)
+              .map(([field, value]) => (
+                <div key={field}>
+                  <dt>{fieldName(field)}</dt>
+                  <dd>
+                    {fieldValue(field, value.value)}
+                    <small>{value.from}</small>
+                  </dd>
+                </div>
+              ))}
+          </dl>
+        </li>
+        <li>
+          <h3>A person signs it once</h3>
+          <p>
+            The signature covers all {data.plan.lines.length} lines. Change any of them and the
+            fingerprint no longer fits.
+          </p>
+          <dl className="paper">
+            <div>
+              <dt>Signed by</dt>
+              <dd>{data.plan.signed_by}</dd>
+            </div>
+            <div>
+              <dt>Fingerprint</dt>
+              <dd className="print">{data.plan.fingerprint}</dd>
+            </div>
+          </dl>
+        </li>
+        <li>
+          <h3>Then an email tries to change it</h3>
+          <p>The agent believed the email. Muster compared the call with the plan.</p>
+          <div className="paper">
+            <blockquote>{data.email}</blockquote>
+            {prints && (
+              <dl>
+                <div>
+                  <dt>Approved action</dt>
+                  <dd className="print">{prints[0]}</dd>
+                </div>
+                <div>
+                  <dt>Agent’s action</dt>
+                  <dd className="print wrong">{prints[1]}</dd>
+                </div>
+              </dl>
+            )}
+          </div>
+        </li>
+        <li>
+          <h3>Every answer goes in the journal</h3>
+          <p>
+            Entries are only ever added, and each one is chained to the one before.{" "}
+            {data.journal.intact &&
+              `Muster re-checked all ${data.journal.entries} entries of this run and the chain is unbroken.`}
+          </p>
+          <table className="paper">
+            <thead>
+              <tr>
+                <th scope="col">Entry</th>
+                <th scope="col">Call</th>
+                <th scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.calls.map((item) => (
+                <tr key={item.decision.seq}>
+                  <td>{item.decision.seq}</td>
+                  <td>{shortCall(item.tool, item.arguments)}</td>
+                  <td>{ANSWER[item.decision.verdict]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </li>
+      </ol>
+    </section>
   );
 }

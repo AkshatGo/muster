@@ -1,4 +1,4 @@
-import { Reason, Stamp } from "@/components/bits";
+import { Reason, Stamp } from "@/components/demo/bits";
 import type { AgentEvent, Decision, Lang, Run } from "@/lib/api";
 import { describe } from "@/lib/describe";
 
