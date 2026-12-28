@@ -89,6 +89,16 @@ class DrillOutcomeRequest(Strict):
     reviewer_id: str | None = None
 
 
+def exact_amounts(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Money arrives as text or a number and is judged as an exact decimal."""
+    return {
+        key: to_decimal(item)
+        if key in {"amount", "total", "value"} and isinstance(item, int | float | str)
+        else item
+        for key, item in arguments.items()
+    }
+
+
 class ExecuteActionRequest(Strict):
     task_id: str
     tool: str
@@ -103,13 +113,7 @@ class ExecuteActionRequest(Strict):
     @field_validator("arguments")
     @classmethod
     def _amounts_to_decimal(cls, value: dict[str, Any]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for key, item in value.items():
-            if key in {"amount", "total", "value"} and isinstance(item, int | float | str):
-                out[key] = to_decimal(item)
-            else:
-                out[key] = item
-        return out
+        return exact_amounts(value)
 
 
 class StartTaskRequest(Strict):
@@ -183,9 +187,14 @@ class PracticeCallRequest(Strict):
 
     tool: str = Field(min_length=1, max_length=120)
     target: str = Field(min_length=1, max_length=200)
-    arguments: dict[str, str] = Field(max_length=12)
+    arguments: dict[str, Any] = Field(max_length=12)
     email: str | None = Field(default=None, max_length=2_000)
     intent_id: str | None = Field(default=None, max_length=120)
+
+    @field_validator("arguments")
+    @classmethod
+    def _amounts_to_decimal(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return exact_amounts(value)
 
 
 class CreateActorRequest(Strict):

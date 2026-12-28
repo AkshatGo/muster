@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from muster.api.auth import generate_key, hash_key
 from muster.api.deps import PrincipalDep, RuntimeDep
 from muster.api.schemas import CreateActorRequest, CreateApiKeyRequest, CreateWorkspaceRequest
-from muster.errors import Forbidden
+from muster.errors import Conflict, Forbidden
 from muster.journal.repo import WorkspaceRepo
 
 router = APIRouter(prefix="/v1/workspaces", tags=["workspaces"])
@@ -141,6 +141,20 @@ async def revoke_api_key(
     async with runtime.database.session(workspace_id) as session:
         await WorkspaceRepo(session).revoke_api_key(workspace_id=workspace_id, key_id=key_id)
     return {"key_id": key_id, "revoked": True}
+
+
+@router.post("/{workspace_id}/sample-data", status_code=201)
+async def load_sample_data(
+    workspace_id: str, runtime: RuntimeDep, principal: PrincipalDep
+) -> dict[str, Any]:
+    """Give a workspace with no records a made-up returns queue to try things on."""
+    principal.require("admin")
+    _same_workspace(principal, workspace_id)
+    if await runtime.work_orders.sources(workspace_id=workspace_id):
+        raise Conflict("this workspace already has records")
+    from muster.demo import seed
+
+    return await seed(runtime, workspace_id=workspace_id)
 
 
 @router.get("/me")

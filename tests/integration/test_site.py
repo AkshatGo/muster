@@ -98,6 +98,7 @@ async def test_sign_up_sign_out_and_sign_in_again(site: AsyncClient) -> None:
     again = await site.post("/v1/session", json={"api_key": keys["admin_key"]})
     assert again.status_code == 200
     assert (await site.get("/v1/session")).json() == session
+    assert (await site.get("/v1/site")).json()["signed_in"] is True
 
 
 async def test_a_sign_up_mistake_names_the_field(site: AsyncClient) -> None:
@@ -115,6 +116,10 @@ async def test_the_team_lists_keys_without_showing_them(site: AsyncClient) -> No
     made = (await _sign_up(site, sample=False)).json()
     url = f"/v1/workspaces/{made['workspace_id']}/api-keys"
     listed = await site.get(url)
+    # A workspace started empty can load the sample queue later, but only once.
+    sample = f"/v1/workspaces/{made['workspace_id']}/sample-data"
+    assert (await site.post(sample)).status_code == 201
+    assert (await site.post(sample)).status_code == 409
     assert {key["role"] for key in listed.json()["api_keys"]} == {"admin", "agent"}
     assert made["admin_key"] not in listed.text and "hash" not in listed.text
     assert (await site.get("/v1/workspaces/someone-else/api-keys")).status_code == 403

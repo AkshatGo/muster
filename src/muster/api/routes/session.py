@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request, Response
 
-from muster.api.auth import SESSION_COOKIE, Principal
+from muster.api.auth import SESSION_COOKIE, Principal, read_session
 from muster.api.deps import PrincipalDep, RuntimeDep
 from muster.api.schemas import SignInRequest, SignUpRequest
 from muster.console.accounts import open_workspace, set_session
@@ -23,10 +23,13 @@ router = APIRouter(prefix="/v1", tags=["session"])
 
 
 @router.get("/site")
-async def site(runtime: RuntimeDep) -> dict[str, Any]:
+async def site(request: Request, runtime: RuntimeDep) -> dict[str, Any]:
     """What this deployment offers a visitor. Public: the page asks before anyone signs in."""
     settings = runtime.settings
+    cookie = request.cookies.get(SESSION_COOKIE, "")
     return {
+        "signed_in": read_session(cookie, secret=settings.secret_key.get_secret_value())
+        is not None,
         "signup_open": settings.signup_enabled,
         "sso": bool(settings.oidc_issuer),
         # Only a laptop runs without sign-in, so only there can the demo be opened directly.
