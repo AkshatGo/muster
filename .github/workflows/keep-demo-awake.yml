@@ -1,0 +1,48 @@
+name: keep demo awake
+
+# Render's free plan puts the demo to sleep after 15 minutes without a visitor, and people
+# who open it while it wakes can see an error. This visits it every 5 minutes until END,
+# then stops for good. It runs only from this branch. To stop it early, cancel the run.
+
+on:
+  push:
+    branches: [claude/project-thread-6l8tkv]
+    paths: [.github/workflows/keep-demo-awake.yml]
+
+permissions: {}
+
+concurrency:
+  group: keep-demo-awake
+  cancel-in-progress: true
+
+env:
+  URL: https://muster-demo.onrender.com/readyz
+  END: "2026-12-30T23:00:00Z"
+
+jobs:
+  # A job may last six hours at most, so three take turns.
+  first:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps: &visit
+      - name: Visit the demo every 5 minutes
+        run: |
+          stop=$(( $(date +%s) + 20400 ))
+          end=$(date -d "$END" +%s)
+          while [ "$(date +%s)" -lt "$stop" ] && [ "$(date +%s)" -lt "$end" ]; do
+            code=$(curl -sS -m 120 -o /dev/null -w '%{http_code}' "$URL" || true)
+            echo "$(date -u +%FT%TZ) $code"
+            sleep 300
+          done
+  second:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps: *visit
+    needs: first
+    if: ${{ !cancelled() }}
+  third:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps: *visit
+    needs: second
+    if: ${{ !cancelled() }}
